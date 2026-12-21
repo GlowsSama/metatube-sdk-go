@@ -465,6 +465,11 @@ var contentGenres = map[string]string{
 	"魔鬼系":                  "魔鬼系",
 	"黑人演员":                 "黑人演员",
 	"黑人演員":                 "黑人演员",
+
+	// 其他 provider（manko/javlibrary/javbus/dmm 等）常见写法
+	"人妻・主婦": "人妻", "marriedwoman": "人妻",
+	"drama": "戏剧", "rape": "强奸",
+	"アクメ・オーガズム": "高潮", "淫乱・ハード系": "淫乱", "m女": "M女",
 }
 
 // nonContentGenres 明确排除的原文：画质、发行、促销、合集等，不是内容标签。
@@ -509,6 +514,9 @@ var nonContentGenres = map[string]struct{}{
 	"给女性观众":       {},
 	"薄馬賽克":        {},
 	"薄马赛克":        {},
+
+	// 其他 provider 的画质/发行/单体写法
+	"ハイビジョン": {}, "独占配信": {}, "デジモ": {}, "solowork": {}, "digitalmosaic": {}, "digital mosaic": {},
 }
 
 // nonContentPatterns 覆盖表里没穷举完的同类写法：时长/画质/合集/无码状态等。

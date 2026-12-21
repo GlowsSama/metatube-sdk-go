@@ -40,6 +40,11 @@ func TestResolve(t *testing.T) {
 		{"單體作品", "", KindNonContent},
 		{"4K", "", KindNonContent},
 		{"无码", "", KindNonContent},
+		{"人妻・主婦", "人妻", KindContent},
+		{"MarriedWoman", "人妻", KindContent},
+		{"ハイビジョン", "", KindNonContent},
+		{"Solowork", "", KindNonContent},
+		{"DigitalMosaic", "", KindNonContent},
 		{"3人以上", "", KindUnmapped},
 		{"不存在的标签", "", KindUnmapped},
 	}
