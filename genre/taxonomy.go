@@ -803,6 +803,8 @@ var contentGenres = map[string]string{
 	"媚藥":                   "药物",
 	"戀物癖":                  "恋物癖",
 	"其他戀物癖":                "恋物癖",
+	"寝取り・寝取られ":             "绿帽NTR",
+	"寝取られ":                 "绿帽NTR",
 }
 
 // nonContentGenres 明确排除的原文：画质、发行、促销等，不是内容标签。
@@ -845,6 +847,7 @@ var nonContentGenres = map[string]struct{}{
 	"独占":         {},
 	"av女優":       {},
 	"サンプル動画":     {},
+	"女優":         {},
 }
 
 // nonContentPatterns 覆盖表里没穷举完的同类写法：时长/画质/无码状态等。
