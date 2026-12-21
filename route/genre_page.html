@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MetaTube 流派</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+       background: #0e1116; color: #e6e8eb; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 28px 0 8px; opacity: .85; }
+.muted { color: #8b949e; font-size: 13px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 4px; }
+input, select, button { background: #161b22; color: #e6e8eb; border: 1px solid #30363d; border-radius: 6px;
+       padding: 6px 10px; font-size: 13px; }
+button { cursor: pointer; }
+button:hover { border-color: #58a6ff; }
+.group-title { font-weight: 600; margin: 18px 0 6px; font-size: 13px; color: #c9d1d9; }
+.group-title span { color: #8b949e; font-weight: 400; }
+.grid { display: grid; gap: 4px 18px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; }
+.row:hover { background: #161b22; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.count { color: #8b949e; font-size: 12px; font-variant-numeric: tabular-nums; }
+.star { background: none; border: none; padding: 0 2px; font-size: 15px; opacity: .4; }
+.star.on { opacity: 1; color: #e3b341; }
+.unmapped-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.decision-row { display: flex; gap: 8px; align-items: center; margin: 4px 0; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>MetaTube 流派</h1>
+<div class="muted" id="summary">加载中…</div>
+
+<div class="toolbar">
+    <input id="search" type="search" placeholder="查找">
+    <select id="category"></select>
+    <select id="sort">
+        <option value="name">字母序</option>
+        <option value="count">数量</option>
+    </select>
+</div>
+
+<div id="list"></div>
+
+<h2>未收录流派</h2>
+<div class="muted">来源给出、但词表和用户决定都没有收录的原文。选一个规范标签收录，或判为非内容。</div>
+<div id="unmapped"></div>
+
+<h2>已决定</h2>
+<div id="decisions"></div>
+
+<script>
+(function () {
+    var CATEGORY_LABELS = { appearance: "外观", position: "体位", role: "角色", story: "剧情", scene: "场景", relationship: "关系", meta: "元数据" };
+    var CATEGORY_COLORS = { appearance: "#e5a3c8", position: "#f0b27a", role: "#9ecb8f", story: "#9db7e8", scene: "#7ecfc0", relationship: "#c3a6e0", meta: "#b9b9b9" };
+    var state = { tags: [], unmapped: [], decisions: [] };
+
+    function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+
+    function api(method, path, body) {
+        var token = localStorage.getItem("metatube.token") || "";
+        var headers = { Accept: "application/json" };
+        if (token) headers.Authorization = "Bearer " + token;
+        if (body) headers["Content-Type"] = "application/json";
+        return fetch(path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
+            .then(function (r) {
+                if (r.status === 401) {
+                    var t = prompt("需要访问 token：");
+                    if (t) { localStorage.setItem("metatube.token", t); return api(method, path, body); }
+                    throw new Error("401");
+                }
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+            })
+            .then(function (p) { return p && p.data !== undefined ? p.data : p; });
+    }
+
+    function firstChar(name) {
+        var ch = (name || "").charAt(0);
+        if (!ch) return "#";
+        return ch.charCodeAt(0) < 128 ? ch.toUpperCase() : "中文";
+    }
+
+    function favorites() {
+        try { return JSON.parse(localStorage.getItem("metatube.genre.favorites") || "{}") || {}; } catch (e) { return {}; }
+    }
+
+    function render() {
+        var query = (document.getElementById("search").value || "").trim().toLowerCase();
+        var category = document.getElementById("category").value || "all";
+        var sort = document.getElementById("sort").value || "name";
+        var favs = favorites();
+
+        var tags = state.tags.filter(function (t) {
+            if (category !== "all" && t.category !== category) return false;
+            return !query || t.name.toLowerCase().indexOf(query) !== -1;
+        });
+        tags.sort(function (a, b) {
+            if (sort === "count") return (b.count - a.count) || a.name.localeCompare(b.name, "zh-Hans-CN");
+            return a.name.localeCompare(b.name, "zh-Hans-CN");
+        });
+
+        var groups = {};
+        tags.forEach(function (t) { (groups[firstChar(t.name)] = groups[firstChar(t.name)] || []).push(t); });
+
+        var html = [];
+        Object.keys(groups).sort(function (a, b) {
+            return (a === "中文" ? 0 : 1) - (b === "中文" ? 0 : 1) || a.localeCompare(b);
+        }).forEach(function (key) {
+            html.push('<div class="group-title">' + esc(key) + ' <span>' + groups[key].length + '</span></div>');
+            html.push('<div class="grid">');
+            groups[key].forEach(function (t) {
+                var on = favs[t.name] === true;
+                html.push('<div class="row" title="' + esc(CATEGORY_LABELS[t.category] || t.category) + '">' +
+                    '<span class="dot" style="background:' + (CATEGORY_COLORS[t.category] || "#b9b9b9") + '"></span>' +
+                    '<span class="name">' + esc(t.name) + '</span>' +
+                    '<span class="count">' + t.count + '</span>' +
+                    '<button class="star' + (on ? " on" : "") + '" data-tag="' + esc(t.name) + '">' + (on ? "★" : "☆") + '</button>' +
+                    '</div>');
+            });
+            html.push('</div>');
+        });
+        document.getElementById("list").innerHTML = html.join("") || '<div class="muted">没有匹配的标签</div>';
+
+        var used = state.tags.filter(function (t) { return t.count > 0; }).length;
+        document.getElementById("summary").textContent = used + " 个使用中 / " + state.tags.length + " 个标签";
+
+        var options = ['<option value="">（选择规范标签）</option>'].concat(state.tags.map(function (t) {
+            return '<option value="' + esc(t.name) + '">' + esc(t.name) + '</option>';
+        })).join("");
+        var um = state.unmapped || [];
+        document.getElementById("unmapped").innerHTML = um.length ? um.map(function (u) {
+            return '<div class="unmapped-row" data-source="' + esc(u.raw_genre) + '">' +
+                '<span class="name">' + esc(u.raw_genre) + '</span>' +
+                '<span class="count">×' + u.count + '</span>' +
+                '<select class="decide-tag">' + options + '</select>' +
+                '<button class="decide-save">收录</button>' +
+                '<button class="decide-exclude">非内容</button>' +
+                '</div>';
+        }).join("") : '<div class="muted">暂无未收录流派</div>';
+
+        var ds = state.decisions || [];
+        document.getElementById("decisions").innerHTML = ds.length ? ds.map(function (d) {
+            return '<div class="decision-row" data-source="' + esc(d.raw_genre) + '">' +
+                '<span>' + esc(d.raw_genre) + ' → ' + (d.tag ? esc(d.tag) : "非内容") + '</span>' +
+                '<button class="decision-undo">撤销</button></div>';
+        }).join("") : '<div class="muted">暂无</div>';
+    }
+
+    function load() {
+        return api("GET", "/v1/genres").then(function (data) {
+            state.tags = data.tags || [];
+            state.unmapped = data.unmapped || [];
+            state.decisions = data.decisions || [];
+            var sel = document.getElementById("category");
+            if (sel.options.length === 0) {
+                var counts = {};
+                state.tags.forEach(function (t) { counts[t.category] = (counts[t.category] || 0) + 1; });
+                sel.innerHTML = '<option value="all">全部类型</option>' + Object.keys(CATEGORY_LABELS).filter(function (k) { return counts[k]; })
+                    .map(function (k) { return '<option value="' + k + '">' + CATEGORY_LABELS[k] + " (" + counts[k] + ")</option>"; }).join("");
+            }
+            render();
+        }).catch(function (e) {
+            document.getElementById("summary").textContent = "加载失败：" + e.message;
+        });
+    }
+
+    document.getElementById("search").addEventListener("input", render);
+    document.getElementById("category").addEventListener("change", render);
+    document.getElementById("sort").addEventListener("change", render);
+
+    document.addEventListener("click", function (ev) {
+        var el = ev.target;
+        if (el.classList.contains("star")) {
+            var favs = favorites();
+            var tag = el.getAttribute("data-tag");
+            if (favs[tag]) delete favs[tag]; else favs[tag] = true;
+            localStorage.setItem("metatube.genre.favorites", JSON.stringify(favs));
+            render();
+        } else if (el.classList.contains("decide-save")) {
+            var row = el.closest(".unmapped-row");
+            var tag = row.querySelector(".decide-tag").value;
+            if (!tag) return;
+            api("PUT", "/v1/genres/decisions", { source: row.getAttribute("data-source"), tag: tag }).then(load);
+        } else if (el.classList.contains("decide-exclude")) {
+            var row2 = el.closest(".unmapped-row");
+            api("PUT", "/v1/genres/decisions", { source: row2.getAttribute("data-source"), tag: "" }).then(load);
+        } else if (el.classList.contains("decision-undo")) {
+            var row3 = el.closest(".decision-row");
+            api("DELETE", "/v1/genres/decisions?source=" + encodeURIComponent(row3.getAttribute("data-source"))).then(load);
+        }
+    });
+
+    load();
+})();
+</script>
+</body>
+</html>

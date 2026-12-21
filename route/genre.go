@@ -1,12 +1,23 @@
 package route
 
 import (
+	_ "embed"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/metatube-community/metatube-sdk-go/engine"
 )
+
+//go:embed genre_page.html
+var genrePageHTML []byte
+
+// getGenrePage 提供流派总览页（浏览器打开 /genres），不依赖 Jellyfin/Emby 客户端。
+func getGenrePage() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", genrePageHTML)
+	}
+}
 
 type genreDecisionBody struct {
 	Source string `json:"source" binding:"required"`
