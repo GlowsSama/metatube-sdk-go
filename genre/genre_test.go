@@ -25,18 +25,18 @@ func TestResolve(t *testing.T) {
 		want string
 		kind Kind
 	}{
-		{"3P", "3P多人", KindContent},
-		{"３Ｐ", "3P多人", KindContent},
-		{"Threesome", "3P多人", KindContent},
-		{"兩女一男", "3P多人", KindContent},
+		{"3P", "3P 多人", KindContent},
+		{"３Ｐ", "3P 多人", KindContent},
+		{"Threesome", "3P 多人", KindContent},
+		{"兩女一男", "3P 多人", KindContent},
 		{"多P", "多人", KindContent},
 		{"乱交", "多人", KindContent},
 		{"輪姦", "多人", KindContent},
 		{"顏射", "颜射", KindContent},
 		{"颜射", "颜射", KindContent},
 		{"Facial", "颜射", KindContent},
-		{"中出し", "中出", KindContent},
-		{"數位馬賽克", "", KindNonContent},
+		{"中出し", "中出内射", KindContent},
+		{"數位馬賽克", "有码", KindContent},
 		{"單體作品", "", KindNonContent},
 		{"4K", "", KindNonContent},
 		{"无码", "", KindNonContent},
@@ -44,7 +44,7 @@ func TestResolve(t *testing.T) {
 		{"MarriedWoman", "人妻", KindContent},
 		{"ハイビジョン", "", KindNonContent},
 		{"Solowork", "", KindNonContent},
-		{"DigitalMosaic", "", KindNonContent},
+		{"DigitalMosaic", "有码", KindContent},
 		{"3人以上", "", KindUnmapped},
 		{"不存在的标签", "", KindUnmapped},
 	}
@@ -65,7 +65,7 @@ func TestMapGenres(t *testing.T) {
 		"3人以上",  // 未收录去重
 		"",      // 空值忽略
 	})
-	wantTags := []string{"3P多人", "多人"}
+	wantTags := []string{"3P 多人", "多人", "有码"}
 	if !slices.Equal(tags, wantTags) {
 		t.Errorf("tags = %v, want %v", tags, wantTags)
 	}
