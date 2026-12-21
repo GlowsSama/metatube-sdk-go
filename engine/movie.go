@@ -254,7 +254,7 @@ func (e *Engine) normalizeMovieGenres(info *model.MovieInfo) {
 	}
 	decisions, _ := e.GetGenreDecisions()
 	tags, unmapped := genre.MapGenresWithDecisions(raw, decisions)
-	info.GenresRaw = pq.StringArray(raw)
+	info.GenresRaw = raw
 	info.Genres = pq.StringArray(tags)
 	info.GenresUnmapped = unmapped
 	if len(unmapped) > 0 {
