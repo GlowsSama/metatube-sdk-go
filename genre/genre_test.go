@@ -106,3 +106,46 @@ func TestCanonicalVocabulary(t *testing.T) {
 		}
 	}
 }
+
+// TestProviderGenreSamples 各 provider 的常见流派写法（取自 provider 测试样本）都应投到规范词表，
+// 只有确实没有对应标签的少数原文会落到未收录。
+func TestProviderGenreSamples(t *testing.T) {
+	samples := []string{
+		// javbus / javlibrary / avsox
+		"巨乳", "中出し", "単体作品", "ハイビジョン", "人妻", "調教",
+		// javverse / avmoo
+		"人妻・主婦", "ドラマ", "デジモ", "独占配信",
+		// manko
+		"Solowork", "Married Woman", "Training", "Rape", "Drama", "Digital Mosaic",
+		// av123 / 7mmtv / avfan
+		"イラマチオ", "淫乱・ハード系", "4K", "SNOS",
+		// javdb
+		"3P", "多P", "顏射", "數位馬賽克", "潮吹", "騎乗位",
+	}
+	tags, unmapped := MapGenres(samples)
+	wantTags := []string{
+		"巨乳", "中出内射", "人妻", "调教", "剧情", "有码", "强制剧情",
+		"深喉", "痴女", "4K", "3P多人", "多人", "颜射", "潮吹", "骑乘",
+	}
+	if !slices.Equal(tags, wantTags) {
+		t.Errorf("tags = %v, want %v", tags, wantTags)
+	}
+	if !slices.Equal(unmapped, []string{"SNOS"}) {
+		t.Errorf("unmapped = %v, want [SNOS]", unmapped)
+	}
+}
+
+func TestDecisionsOverrideStaticTables(t *testing.T) {
+	decisions := map[string]string{
+		Normalise("SNOS"):   "剧情",
+		Normalise("巨乳"):     "", // 判为非内容
+		Normalise("新写法XYZ"): "多人",
+	}
+	tags, unmapped := MapGenresWithDecisions([]string{"SNOS", "巨乳", "新写法XYZ", "3P"}, decisions)
+	if !slices.Equal(tags, []string{"剧情", "多人", "3P多人"}) {
+		t.Errorf("tags = %v", tags)
+	}
+	if len(unmapped) != 0 {
+		t.Errorf("unmapped = %v, want empty", unmapped)
+	}
+}

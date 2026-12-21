@@ -240,12 +240,21 @@ func (e *Engine) getMovieInfoWithCallback(provider mt.MovieProvider, id string, 
 
 // normalizeMovieGenres 把所有来源的流派原文投影到规范中文标签，
 // 排除非内容标签，并把未收录原文记到日志、响应字段与 genre_unmapped 表。
+// 投影总是从原始流派（GenresRaw）出发，这样用户改了决定以后，库里的旧记录也会按新决定重算。
 func (e *Engine) normalizeMovieGenres(info *model.MovieInfo) {
-	if info == nil || len(info.Genres) == 0 {
+	if info == nil {
+		return
+	}
+	raw := info.GenresRaw
+	if len(raw) == 0 {
+		raw = info.Genres
+	}
+	if len(raw) == 0 {
 		return
 	}
 	decisions, _ := e.GetGenreDecisions()
-	tags, unmapped := genre.MapGenresWithDecisions(info.Genres, decisions)
+	tags, unmapped := genre.MapGenresWithDecisions(raw, decisions)
+	info.GenresRaw = pq.StringArray(raw)
 	info.Genres = pq.StringArray(tags)
 	info.GenresUnmapped = unmapped
 	if len(unmapped) > 0 {

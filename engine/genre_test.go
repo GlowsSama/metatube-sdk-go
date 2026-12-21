@@ -10,10 +10,10 @@ import (
 	"github.com/metatube-community/metatube-sdk-go/model"
 )
 
-func newGenreTestEngine(t *testing.T) *Engine {
+func newGenreTestEngine(t *testing.T, name string) *Engine {
 	t.Helper()
 	db, err := database.Open(&database.Config{
-		DSN:                  "file:engine-genre-test?mode=memory&cache=shared",
+		DSN:                  "file:" + name + "?mode=memory&cache=shared",
 		DisableAutomaticPing: true,
 		LogLevel:             logger.Silent,
 	})
@@ -28,7 +28,7 @@ func newGenreTestEngine(t *testing.T) *Engine {
 }
 
 func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
-	e := newGenreTestEngine(t)
+	e := newGenreTestEngine(t, "engine-genre-test")
 
 	info := &model.MovieInfo{
 		ID: "1", Number: "ABC-001", Title: "t", Provider: "javdb",
@@ -106,5 +106,38 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 	e.normalizeMovieGenres(info3)
 	if len(info3.Genres) != 0 || len(info3.GenresUnmapped) != 1 {
 		t.Fatalf("after delete: genres=%v unmapped=%v", info3.Genres, info3.GenresUnmapped)
+	}
+}
+
+func TestGenreDecisionAppliesToCachedRows(t *testing.T) {
+	e := newGenreTestEngine(t, "engine-genre-cache-test")
+
+	// 模拟库里已缓存的一行：投影过的 Genres + 原始 GenresRaw
+	row := &model.MovieInfo{
+		ID: "1", Number: "XYZ-001", Title: "t", Provider: "javdb",
+		Homepage: "https://example.com/1", CoverURL: "https://example.com/c.jpg",
+		Genres:    pq.StringArray{"高颜值", "骑乘"},
+		GenresRaw: pq.StringArray{"美少女", "女上位", "パイパン"},
+	}
+	if err := e.db.Create(row).Error; err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	// 用户决定：パイパン -> 白虎
+	if _, err := e.SetGenreDecision("パイパン", "白虎"); err != nil {
+		t.Fatalf("set decision: %v", err)
+	}
+
+	// 从库里读回再投影，决定必须生效（旧的 Genres 是投影过的，不能直接当原始值用）
+	cached := &model.MovieInfo{}
+	if err := e.db.Where("id = ? AND provider = ?", "1", "javdb").First(cached).Error; err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	e.normalizeMovieGenres(cached)
+	if got := []string(cached.Genres); len(got) != 3 || got[0] != "高颜值" || got[1] != "骑乘" || got[2] != "白虎" {
+		t.Fatalf("genres = %v, want [高颜值 骑乘 白虎]", got)
+	}
+	if len(cached.GenresUnmapped) != 0 {
+		t.Fatalf("unmapped = %v, want empty", cached.GenresUnmapped)
 	}
 }

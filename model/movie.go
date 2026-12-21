@@ -91,6 +91,8 @@ type MovieInfo struct {
 	Label  string         `json:"label"`
 	Series string         `json:"series"`
 	Genres pq.StringArray `json:"genres" gorm:"type:text[]"`
+	// GenresRaw 是来源给的原始流派原文，用于按最新词表/用户决定重新投影；不对外输出。
+	GenresRaw pq.StringArray `json:"-" gorm:"type:text[]"`
 	// GenresUnmapped 是来源给了、但流派映射表没有收录的原文，只随响应返回，不落库。
 	GenresUnmapped []string `json:"genres_unmapped,omitempty" gorm:"-"`
 	Score          float64  `json:"score"`

@@ -44,6 +44,10 @@ func Resolve(raw string) (string, Kind) {
 	if tag, ok := contentGenres[key]; ok {
 		return tag, KindContent
 	}
+	// 规范标签本身视为内容标签，保证投影幂等（已投影过的标签再次投影仍是它自己）。
+	if tag, ok := canonicalIndex[key]; ok {
+		return tag, KindContent
+	}
 	if _, ok := nonContentGenres[key]; ok {
 		return "", KindNonContent
 	}
