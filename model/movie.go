@@ -91,7 +91,9 @@ type MovieInfo struct {
 	Label  string         `json:"label"`
 	Series string         `json:"series"`
 	Genres pq.StringArray `json:"genres" gorm:"type:text[]"`
-	Score  float64        `json:"score"`
+	// GenresUnmapped 是来源给了、但流派映射表没有收录的原文，只随响应返回，不落库。
+	GenresUnmapped []string `json:"genres_unmapped,omitempty" gorm:"-"`
+	Score          float64  `json:"score"`
 
 	Runtime     int            `json:"runtime"`
 	ReleaseDate datatypes.Date `json:"release_date"`

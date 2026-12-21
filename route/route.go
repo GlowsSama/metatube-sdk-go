@@ -84,6 +84,13 @@ func New(app *engine.Engine, v auth.Validator) *gin.Engine {
 		{
 			reviews.GET("/:provider/:id", getReview(app))
 		}
+
+		genres := private.Group("/genres")
+		{
+			genres.GET("", getGenres(app))
+			genres.PUT("/decisions", setGenreDecision(app))
+			genres.DELETE("/decisions", deleteGenreDecision(app))
+		}
 	}
 
 	return r

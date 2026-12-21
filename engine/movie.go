@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm/clause"
 
 	"github.com/metatube-community/metatube-sdk-go/collection/sets"
@@ -14,6 +15,7 @@ import (
 	"github.com/metatube-community/metatube-sdk-go/common/comparer"
 	"github.com/metatube-community/metatube-sdk-go/common/number"
 	"github.com/metatube-community/metatube-sdk-go/engine/providerid"
+	"github.com/metatube-community/metatube-sdk-go/genre"
 	"github.com/metatube-community/metatube-sdk-go/model"
 	mt "github.com/metatube-community/metatube-sdk-go/provider"
 )
@@ -217,6 +219,7 @@ func (e *Engine) getMovieInfoWithCallback(provider mt.MovieProvider, id string, 
 	// Query DB first (by id).
 	if lazy {
 		if info, err = e.getMovieInfoFromDB(provider, id); err == nil && info.IsValid() {
+			e.normalizeMovieGenres(info)
 			return // ignore DB query error.
 		}
 	}
@@ -228,7 +231,29 @@ func (e *Engine) getMovieInfoWithCallback(provider mt.MovieProvider, id string, 
 			}).Create(info) // ignore error
 		}
 	}()
-	return callback()
+	info, err = callback()
+	if err == nil {
+		e.normalizeMovieGenres(info)
+	}
+	return info, err
+}
+
+// normalizeMovieGenres 把所有来源的流派原文投影到规范中文标签，
+// 排除非内容标签，并把未收录原文记到日志、响应字段与 genre_unmapped 表。
+func (e *Engine) normalizeMovieGenres(info *model.MovieInfo) {
+	if info == nil || len(info.Genres) == 0 {
+		return
+	}
+	decisions, _ := e.GetGenreDecisions()
+	tags, unmapped := genre.MapGenresWithDecisions(info.Genres, decisions)
+	info.Genres = pq.StringArray(tags)
+	info.GenresUnmapped = unmapped
+	if len(unmapped) > 0 {
+		if e.logger != nil {
+			e.logger.Printf("未收录流派 %s/%s: %s", info.Provider, info.ID, strings.Join(unmapped, "、"))
+		}
+		e.recordGenreUnmapped(unmapped)
+	}
 }
 
 func (e *Engine) getMovieInfoByProviderID(provider mt.MovieProvider, id string, lazy bool) (*model.MovieInfo, error) {
