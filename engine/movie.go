@@ -239,16 +239,20 @@ func (e *Engine) getMovieInfoWithCallback(provider mt.MovieProvider, id string, 
 }
 
 // normalizeMovieGenres 把所有来源的流派原文投影到规范中文标签，
-// 排除非内容标签（画质/发行/合集），并把未收录原文记到日志与响应字段。
+// 排除非内容标签，并把未收录原文记到日志、响应字段与 genre_unmapped 表。
 func (e *Engine) normalizeMovieGenres(info *model.MovieInfo) {
 	if info == nil || len(info.Genres) == 0 {
 		return
 	}
-	tags, unmapped := genre.MapGenres(info.Genres)
+	decisions, _ := e.GetGenreDecisions()
+	tags, unmapped := genre.MapGenresWithDecisions(info.Genres, decisions)
 	info.Genres = pq.StringArray(tags)
 	info.GenresUnmapped = unmapped
-	if len(unmapped) > 0 && e.logger != nil {
-		e.logger.Printf("未收录流派 %s/%s: %s", info.Provider, info.ID, strings.Join(unmapped, "、"))
+	if len(unmapped) > 0 {
+		if e.logger != nil {
+			e.logger.Printf("未收录流派 %s/%s: %s", info.Provider, info.ID, strings.Join(unmapped, "、"))
+		}
+		e.recordGenreUnmapped(unmapped)
 	}
 }
 

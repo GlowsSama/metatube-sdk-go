@@ -84,3 +84,55 @@ func MapGenres(genres []string) (tags []string, unmapped []string) {
 	}
 	return tags, unmapped
 }
+
+// ResolveWithDecisions 同 Resolve，但先看用户决定：decisions 的键是 Normalise 后的原文，
+// 值是规范标签；空串表示用户判它不是内容。
+func ResolveWithDecisions(raw string, decisions map[string]string) (string, Kind) {
+	key := Normalise(raw)
+	if key == "" {
+		return "", KindUnmapped
+	}
+	if decisions != nil {
+		if tag, ok := decisions[key]; ok {
+			if tag == "" {
+				return "", KindNonContent
+			}
+			return tag, KindContent
+		}
+	}
+	return Resolve(raw)
+}
+
+// MapGenresWithDecisions 同 MapGenres，但把用户决定排在静态表前面。
+func MapGenresWithDecisions(genres []string, decisions map[string]string) (tags []string, unmapped []string) {
+	seenTags := make(map[string]struct{}, len(genres))
+	seenUnmapped := make(map[string]struct{}, len(genres))
+	for _, raw := range genres {
+		key := Normalise(raw)
+		if key == "" {
+			continue
+		}
+		tag, kind := ResolveWithDecisions(raw, decisions)
+		switch kind {
+		case KindNonContent:
+			continue
+		case KindUnmapped:
+			if _, ok := seenUnmapped[key]; !ok {
+				seenUnmapped[key] = struct{}{}
+				unmapped = append(unmapped, strings.Join(strings.Fields(raw), " "))
+			}
+			continue
+		}
+		if _, ok := seenTags[tag]; !ok {
+			seenTags[tag] = struct{}{}
+			tags = append(tags, tag)
+		}
+	}
+	return tags, unmapped
+}
+
+// IsCanonical 判断一个标签是否在规范词表里。
+func IsCanonical(tag string) bool {
+	_, ok := tagCategories[tag]
+	return ok
+}
