@@ -141,3 +141,27 @@ func TestGenreDecisionAppliesToCachedRows(t *testing.T) {
 		t.Fatalf("unmapped = %v, want empty", cached.GenresUnmapped)
 	}
 }
+
+func TestUnmappedListDropsCoveredTerms(t *testing.T) {
+	e := newGenreTestEngine(t, "engine-genre-unmapped-test")
+
+	info := &model.MovieInfo{
+		ID: "1", Number: "U-001", Title: "t", Provider: "javdb",
+		Homepage: "https://example.com/u1", CoverURL: "https://example.com/u1.jpg",
+		Genres: pq.StringArray{"3人以上"},
+	}
+	e.normalizeMovieGenres(info)
+	rows, err := e.ListGenreUnmapped()
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %v, err = %v", rows, err)
+	}
+
+	// 用户决定收录后，未收录列表不再返回该词
+	if _, err := e.SetGenreDecision("3人以上", "多人"); err != nil {
+		t.Fatalf("set decision: %v", err)
+	}
+	rows, err = e.ListGenreUnmapped()
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("after decision rows = %v, err = %v", rows, err)
+	}
+}

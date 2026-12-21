@@ -73,11 +73,31 @@ func (e *Engine) DeleteGenreDecision(rawGenre string) error {
 	return e.db.Where("source_genre = ?", key).Delete(&model.GenreDecision{}).Error
 }
 
-// ListGenreUnmapped 列出未收录的流派原文（按出现次数倒序）。
+// ListGenreUnmapped 列出仍未收录的流派原文（按出现次数倒序）。
+// 已经被静态词表或用户决定覆盖的旧记录不再返回，并顺手清掉。
 func (e *Engine) ListGenreUnmapped() ([]model.GenreUnmapped, error) {
 	var rows []model.GenreUnmapped
-	err := e.db.Order("count DESC, source_genre").Find(&rows).Error
-	return rows, err
+	if err := e.db.Order("count DESC, source_genre").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	decisions, _ := e.GetGenreDecisions()
+	pending := make([]model.GenreUnmapped, 0, len(rows))
+	stale := make([]string, 0)
+	for _, row := range rows {
+		if _, ok := decisions[row.SourceGenre]; ok {
+			stale = append(stale, row.SourceGenre)
+			continue
+		}
+		if _, kind := genre.Resolve(row.RawGenre); kind != genre.KindUnmapped {
+			stale = append(stale, row.SourceGenre)
+			continue
+		}
+		pending = append(pending, row)
+	}
+	if len(stale) > 0 {
+		_ = e.db.Where("source_genre IN ?", stale).Delete(&model.GenreUnmapped{}).Error
+	}
+	return pending, nil
 }
 
 // GenreStats 统计每个规范标签在库里的影片数量（按 CanonicalTags 的顺序返回）。
