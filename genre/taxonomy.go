@@ -770,6 +770,16 @@ var contentGenres = map[string]string{
 	"黑人演员":                 "黑人",
 	"黑人演員":                 "黑人",
 	"黒人":                   "黑人",
+	"pov":                  "主观视角",
+	"主観":                   "主观视角",
+	"主観視点":                 "主观视角",
+	"主観目線":                 "主观视角",
+	"ハメ撮り":                 "主观视角",
+	"パイパン":                 "白虎",
+	"キス・接吻":                "接吻",
+	"ドラッグ":                 "药物",
+	"寝取り・寝取られ・ntr":         "绿帽NTR",
+	"寝取り・寝取られ・NTR":         "绿帽NTR",
 }
 
 // nonContentGenres 明确排除的原文：画质、发行、促销等，不是内容标签。
@@ -808,6 +818,10 @@ var nonContentGenres = map[string]struct{}{
 	"精選合集":       {},
 	"給女性觀眾":      {},
 	"给女性观众":      {},
+	"単体":         {},
+	"独占":         {},
+	"av女優":       {},
+	"サンプル動画":     {},
 }
 
 // nonContentPatterns 覆盖表里没穷举完的同类写法：时长/画质/无码状态等。
@@ -1000,6 +1014,15 @@ var tagCategories = map[string]string{
 	"高颜值":   "appearance",
 	"黑人":    "role",
 }
+
+// canonicalIndex 是 Normalise 后的规范标签 -> 标签，用于幂等投影。
+var canonicalIndex = func() map[string]string {
+	index := make(map[string]string, len(tagCategories))
+	for tag := range tagCategories {
+		index[Normalise(tag)] = tag
+	}
+	return index
+}()
 
 // CanonicalTags 返回规范词表里的全部标签（按字母序）。
 func CanonicalTags() []string {
