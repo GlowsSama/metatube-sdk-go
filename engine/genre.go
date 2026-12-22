@@ -2,8 +2,10 @@ package engine
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lib/pq"
 	"gorm.io/gorm"
@@ -47,8 +49,9 @@ func (e *Engine) SetGenreDecision(rawGenre, tag string) (*model.GenreDecision, e
 	if key == "" {
 		return nil, fmt.Errorf("empty genre")
 	}
-	if tag != "" && !genre.IsCanonical(tag) {
-		return nil, fmt.Errorf("unknown tag: %s", tag)
+	tag = strings.TrimSpace(tag)
+	if utf8.RuneCountInString(tag) > 40 {
+		return nil, fmt.Errorf("tag too long: %s", tag)
 	}
 	row := &model.GenreDecision{
 		SourceGenre: key,
@@ -70,7 +73,19 @@ func (e *Engine) DeleteGenreDecision(rawGenre string) error {
 	if key == "" {
 		return fmt.Errorf("empty genre")
 	}
-	return e.db.Where("source_genre = ?", key).Delete(&model.GenreDecision{}).Error
+	raw := rawGenre
+	var existing model.GenreDecision
+	if err := e.db.Where("source_genre = ?", key).First(&existing).Error; err == nil && existing.RawGenre != "" {
+		raw = existing.RawGenre
+	}
+	if err := e.db.Where("source_genre = ?", key).Delete(&model.GenreDecision{}).Error; err != nil {
+		return err
+	}
+	// 删除决定后，如果这个词重新变成未收录，放回未收录列表。
+	if _, kind := genre.Resolve(raw); kind == genre.KindUnmapped {
+		e.recordGenreUnmapped([]string{raw})
+	}
+	return nil
 }
 
 // ListGenreUnmapped 列出仍未收录的流派原文（按出现次数倒序）。
@@ -100,8 +115,8 @@ func (e *Engine) ListGenreUnmapped() ([]model.GenreUnmapped, error) {
 	return pending, nil
 }
 
-// GenreStats 统计每个规范标签在库里的影片数量（按 CanonicalTags 的顺序返回）。
-func (e *Engine) GenreStats() ([]GenreStat, error) {
+// genreCounts 统计库里每个流派标签的影片数量。
+func (e *Engine) genreCounts() (map[string]int, error) {
 	counts := make(map[string]int)
 	add := func(genres []string) {
 		seen := make(map[string]struct{}, len(genres))
@@ -137,11 +152,47 @@ func (e *Engine) GenreStats() ([]GenreStat, error) {
 			add(arr)
 		}
 	}
+	return counts, nil
+}
+
+// GenreStats 统计每个规范标签在库里的影片数量（按 CanonicalTags 的顺序返回）。
+func (e *Engine) GenreStats() ([]GenreStat, error) {
+	counts, err := e.genreCounts()
+	if err != nil {
+		return nil, err
+	}
 	tags := genre.CanonicalTags()
 	stats := make([]GenreStat, 0, len(tags))
 	for _, tag := range tags {
 		stats = append(stats, GenreStat{Name: tag, Count: counts[tag], Category: genre.Category(tag)})
 	}
+	return stats, nil
+}
+
+// CustomGenreStats 统计用户自定义标签（不在内置词表里的标签）的影片数量。
+func (e *Engine) CustomGenreStats() ([]GenreStat, error) {
+	counts, err := e.genreCounts()
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]struct{})
+	if rows, err := e.ListGenreDecisions(); err == nil {
+		for _, row := range rows {
+			if row.Tag != "" && !genre.IsCanonical(row.Tag) {
+				set[row.Tag] = struct{}{}
+			}
+		}
+	}
+	for name := range counts {
+		if name != "" && !genre.IsCanonical(name) {
+			set[name] = struct{}{}
+		}
+	}
+	stats := make([]GenreStat, 0, len(set))
+	for name := range set {
+		stats = append(stats, GenreStat{Name: name, Count: counts[name]})
+	}
+	sort.Slice(stats, func(i, j int) bool { return stats[i].Name < stats[j].Name })
 	return stats, nil
 }
 

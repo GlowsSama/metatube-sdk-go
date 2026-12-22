@@ -41,11 +41,17 @@ func getGenres(app *engine.Engine) gin.HandlerFunc {
 			abortWithStatusMessage(c, http.StatusInternalServerError, err)
 			return
 		}
+		customTags, err := app.CustomGenreStats()
+		if err != nil {
+			abortWithStatusMessage(c, http.StatusInternalServerError, err)
+			return
+		}
 		c.JSON(http.StatusOK, &responseMessage{
 			Data: gin.H{
-				"tags":      stats,
-				"unmapped":  unmapped,
-				"decisions": decisions,
+				"tags":        stats,
+				"custom_tags": customTags,
+				"unmapped":    unmapped,
+				"decisions":   decisions,
 			},
 		})
 	}

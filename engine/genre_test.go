@@ -56,9 +56,17 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 	if _, err := e.SetGenreDecision("3人以上", "多人"); err != nil {
 		t.Fatalf("set decision: %v", err)
 	}
-	// 决定必须落在规范词表里
-	if _, err := e.SetGenreDecision("3人以上", "不存在的标签"); err == nil {
-		t.Fatalf("expected unknown tag error")
+	// 自定义标签（不在内置词表里）也允许
+	if _, err := e.SetGenreDecision("3人以上", "出道作"); err != nil {
+		t.Fatalf("custom tag should be allowed: %v", err)
+	}
+	custom, err := e.CustomGenreStats()
+	if err != nil || len(custom) != 1 || custom[0].Name != "出道作" {
+		t.Fatalf("custom stats = %v, err = %v", custom, err)
+	}
+	// 改回内置标签
+	if _, err := e.SetGenreDecision("3人以上", "多人"); err != nil {
+		t.Fatalf("set decision: %v", err)
 	}
 
 	info2 := &model.MovieInfo{
@@ -163,5 +171,14 @@ func TestUnmappedListDropsCoveredTerms(t *testing.T) {
 	rows, err = e.ListGenreUnmapped()
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("after decision rows = %v, err = %v", rows, err)
+	}
+
+	// 删除决定后该词回到未收录列表
+	if err := e.DeleteGenreDecision("3人以上"); err != nil {
+		t.Fatalf("delete decision: %v", err)
+	}
+	rows, err = e.ListGenreUnmapped()
+	if err != nil || len(rows) != 1 || rows[0].SourceGenre != "3人以上" {
+		t.Fatalf("after delete rows = %v, err = %v", rows, err)
 	}
 }
