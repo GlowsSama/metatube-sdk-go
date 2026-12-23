@@ -139,12 +139,15 @@ func (e *Engine) genreCounts() (map[string]int, error) {
 			add(row.Genres)
 		}
 	} else {
-		// sqlite 把 pq.StringArray 存成 `{"a","b"}` 文本。
+		// sqlite 把 pq.StringArray 存成 `{"a","b"}` 文本；历史记录可能没有流派（NULL）。
 		var rows []string
-		if err := e.db.Raw("SELECT genres FROM movie_metadata").Scan(&rows).Error; err != nil {
+		if err := e.db.Raw("SELECT COALESCE(genres, '') AS genres FROM movie_metadata").Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, raw := range rows {
+			if raw == "" {
+				continue
+			}
 			var arr pq.StringArray
 			if err := arr.Scan(raw); err != nil {
 				continue

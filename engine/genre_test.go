@@ -182,3 +182,14 @@ func TestUnmappedListDropsCoveredTerms(t *testing.T) {
 		t.Fatalf("after delete rows = %v, err = %v", rows, err)
 	}
 }
+
+func TestGenreStatsHandlesNullGenres(t *testing.T) {
+	e := newGenreTestEngine(t, "engine-genre-null-test")
+	if err := e.db.Exec("INSERT INTO movie_metadata (id, number, title, provider, homepage, cover_url) VALUES (?, ?, ?, ?, ?, ?)",
+		"null-1", "NULL-001", "t", "javdb", "https://example.com/n", "https://example.com/n.jpg").Error; err != nil {
+		t.Fatalf("seed null genres row: %v", err)
+	}
+	if _, err := e.GenreStats(); err != nil {
+		t.Fatalf("GenreStats with NULL genres: %v", err)
+	}
+}
