@@ -83,8 +83,8 @@ func TestMapGenresEmpty(t *testing.T) {
 
 func TestCanonicalVocabulary(t *testing.T) {
 	tags := CanonicalTags()
-	if len(tags) != 174 {
-		t.Errorf("CanonicalTags() = %d tags, want 174", len(tags))
+	if len(tags) != 181 {
+		t.Errorf("CanonicalTags() = %d tags, want 181", len(tags))
 	}
 	if got := Category("3P多人"); got != "position" {
 		t.Errorf("Category(3P多人) = %q, want position", got)
@@ -94,6 +94,12 @@ func TestCanonicalVocabulary(t *testing.T) {
 	}
 	if got := Category("不存在"); got != "" {
 		t.Errorf("Category(不存在) = %q, want empty", got)
+	}
+	if got := Category("地下室"); got != "scene" {
+		t.Errorf("Category(地下室) = %q, want scene", got)
+	}
+	if got := Category("牛仔裤"); got != "appearance" {
+		t.Errorf("Category(牛仔裤) = %q, want appearance", got)
 	}
 	// 每个规范标签都必须在内容表里可达
 	reachable := map[string]bool{}
@@ -158,6 +164,21 @@ func TestMGSJapaneseGenreMappings(t *testing.T) {
 		{"フルハイビジョン(FHD)", "", KindNonContent},
 		{"★週間ランク1位獲得作品", "", KindNonContent},
 		{"キャットウォーク (BLU-RAY) $13.50", "", KindNonContent},
+		{"尻フェチ", "美臀", KindContent},
+		{"~の目の前で", "绿帽NTR", KindContent},
+		{"モニタープレイ", "偷拍偷窥", KindContent},
+		{"ウェット&メッシー", "油压", KindContent},
+		{"座位", "骑乘", KindContent},
+		{"癒し系", "高颜值", KindContent},
+		{"フェチ", "恋物癖", KindContent},
+		{"その他フェチ", "恋物癖", KindContent},
+		{"地下室", "地下室", KindContent},
+		{"トイレ", "厕所", KindContent},
+		{"トイレ内", "厕所内", KindContent},
+		{"和室・畳部屋", "和室", KindContent},
+		{"ソファ", "沙发", KindContent},
+		{"鏡", "镜子", KindContent},
+		{"ジーンズ", "牛仔裤", KindContent},
 		{"素股", "", KindUnmapped},
 		{"孕ませ", "", KindUnmapped},
 	}
