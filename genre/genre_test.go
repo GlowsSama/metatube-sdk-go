@@ -25,26 +25,26 @@ func TestResolve(t *testing.T) {
 		want string
 		kind Kind
 	}{
-		{"3P", "3P多人", KindContent},
-		{"３Ｐ", "3P多人", KindContent},
-		{"Threesome", "3P多人", KindContent},
-		{"兩女一男", "3P多人", KindContent},
-		{"多P", "多人", KindContent},
-		{"乱交", "多人", KindContent},
-		{"輪姦", "多人", KindContent},
+		{"3P", "群P", KindContent},
+		{"３Ｐ", "群P", KindContent},
+		{"Threesome", "群P", KindContent},
+		{"兩女一男", "群P", KindContent},
+		{"多P", "群P", KindContent},
+		{"乱交", "群P", KindContent},
+		{"輪姦", "群P", KindContent},
 		{"顏射", "颜射", KindContent},
 		{"颜射", "颜射", KindContent},
 		{"Facial", "颜射", KindContent},
 		{"中出し", "中出内射", KindContent},
-		{"數位馬賽克", "有码", KindContent},
+		{"數位馬賽克", "", KindNonContent},
 		{"單體作品", "", KindNonContent},
-		{"4K", "4K", KindContent},
+		{"4K", "", KindNonContent},
 		{"无码", "", KindNonContent},
 		{"人妻・主婦", "人妻", KindContent},
 		{"MarriedWoman", "人妻", KindContent},
 		{"ハイビジョン", "", KindNonContent},
 		{"Solowork", "", KindNonContent},
-		{"DigitalMosaic", "有码", KindContent},
+		{"DigitalMosaic", "", KindNonContent},
 		{"3人以上", "", KindUnmapped},
 		{"不存在的标签", "", KindUnmapped},
 	}
@@ -60,12 +60,12 @@ func TestMapGenres(t *testing.T) {
 	tags, unmapped := MapGenres([]string{
 		"3P", "Threesome", "３Ｐ", // 同一标签去重
 		"多P",
-		"數位馬賽克", // 非内容，静默排除
+		"數位馬賽克", // 已移除的码制标签，静默排除
 		"3人以上",  // 未收录
 		"3人以上",  // 未收录去重
 		"",      // 空值忽略
 	})
-	wantTags := []string{"3P多人", "多人", "有码"}
+	wantTags := []string{"群P"}
 	if !slices.Equal(tags, wantTags) {
 		t.Errorf("tags = %v, want %v", tags, wantTags)
 	}
@@ -83,11 +83,46 @@ func TestMapGenresEmpty(t *testing.T) {
 
 func TestCanonicalVocabulary(t *testing.T) {
 	tags := CanonicalTags()
-	if len(tags) != 181 {
-		t.Errorf("CanonicalTags() = %d tags, want 181", len(tags))
+	if len(tags) != 176 {
+		t.Errorf("CanonicalTags() = %d tags, want 176", len(tags))
 	}
-	if got := Category("3P多人"); got != "position" {
-		t.Errorf("Category(3P多人) = %q, want position", got)
+	if got := Category("群P"); got != "position" {
+		t.Errorf("Category(群P) = %q, want position", got)
+	}
+	if got := Category("NTR"); got != "story" {
+		t.Errorf("Category(NTR) = %q, want story", got)
+	}
+	if got := Category("催眠"); got != "story" {
+		t.Errorf("Category(催眠) = %q, want story", got)
+	}
+	if got := Category("初拍"); got != "meta" {
+		t.Errorf("Category(初拍) = %q, want meta", got)
+	}
+	if got := Category("淫语"); got != "story" {
+		t.Errorf("Category(淫语) = %q, want story", got)
+	}
+	if got := Category("恋足"); got != "story" {
+		t.Errorf("Category(恋足) = %q, want story", got)
+	}
+	if got := Category("户外露出"); got != "story" {
+		t.Errorf("Category(户外露出) = %q, want story", got)
+	}
+	if got := Category("痴汉"); got != "role" {
+		t.Errorf("Category(痴汉) = %q, want role", got)
+	}
+	if got := Category("傲娇"); got != "role" {
+		t.Errorf("Category(傲娇) = %q, want role", got)
+	}
+	if got := Category("百合"); got != "relationship" {
+		t.Errorf("Category(百合) = %q, want relationship", got)
+	}
+	if got := Category("厕所"); got != "scene" {
+		t.Errorf("Category(厕所) = %q, want scene", got)
+	}
+	for _, removed := range []string{"4K", "薄码", "有码", "3P多人", "多人", "厕所内", "绿帽NTR", "催眠剧情"} {
+		if got := Category(removed); got != "" {
+			t.Errorf("Category(%s) = %q, want empty", removed, got)
+		}
 	}
 	if got := Category("巨乳"); got != "appearance" {
 		t.Errorf("Category(巨乳) = %q, want appearance", got)
@@ -130,8 +165,8 @@ func TestProviderGenreSamples(t *testing.T) {
 	}
 	tags, unmapped := MapGenres(samples)
 	wantTags := []string{
-		"巨乳", "中出内射", "人妻", "调教", "剧情", "有码", "强制剧情",
-		"深喉", "痴女", "4K", "3P多人", "多人", "颜射", "潮吹", "骑乘",
+		"巨乳", "中出内射", "人妻", "调教", "剧情", "强制",
+		"深喉", "痴女", "群P", "颜射", "潮吹", "骑乘",
 	}
 	if !slices.Equal(tags, wantTags) {
 		t.Errorf("tags = %v, want %v", tags, wantTags)
@@ -149,10 +184,10 @@ func TestMGSJapaneseGenreMappings(t *testing.T) {
 	}{
 		{"スレンダー", "苗条", KindContent},
 		{"細身・スレンダー", "苗条", KindContent},
-		{"ギリモザ", "薄码", KindContent},
+		{"ギリモザ", "", KindNonContent},
 		{"辱め", "羞耻", KindContent},
 		{"輪姦中出し", "中出内射", KindContent},
-		{"3P～複数プレイ", "3P多人", KindContent},
+		{"3P～複数プレイ", "群P", KindContent},
 		{"オモチャ・異物挿入", "性玩具", KindContent},
 		{"アイドル・芸能人", "偶像艺人", KindContent},
 		{"パンスト・タイツ", "丝袜", KindContent},
@@ -160,12 +195,12 @@ func TestMGSJapaneseGenreMappings(t *testing.T) {
 		{"美肌・美白", "白皙", KindContent},
 		{"アナルマンコ同時挿入", "双洞齐插", KindContent},
 		{"黒人男優", "黑人", KindContent},
-		{"4K・HD", "4K", KindContent},
+		{"4K・HD", "", KindNonContent},
 		{"フルハイビジョン(FHD)", "", KindNonContent},
 		{"★週間ランク1位獲得作品", "", KindNonContent},
 		{"キャットウォーク (BLU-RAY) $13.50", "", KindNonContent},
 		{"尻フェチ", "美臀", KindContent},
-		{"~の目の前で", "绿帽NTR", KindContent},
+		{"~の目の前で", "NTR", KindContent},
 		{"モニタープレイ", "偷拍偷窥", KindContent},
 		{"ウェット&メッシー", "油压", KindContent},
 		{"座位", "骑乘", KindContent},
@@ -174,11 +209,22 @@ func TestMGSJapaneseGenreMappings(t *testing.T) {
 		{"その他フェチ", "恋物癖", KindContent},
 		{"地下室", "地下室", KindContent},
 		{"トイレ", "厕所", KindContent},
-		{"トイレ内", "厕所内", KindContent},
+		{"トイレ内", "厕所", KindContent},
 		{"和室・畳部屋", "和室", KindContent},
 		{"ソファ", "沙发", KindContent},
 		{"鏡", "镜子", KindContent},
 		{"ジーンズ", "牛仔裤", KindContent},
+		{"催眠剧情", "催眠", KindContent},
+		{"科幻剧情", "科幻", KindContent},
+		{"强制剧情", "强制", KindContent},
+		{"妄想剧情", "妄想", KindContent},
+		{"性骚扰剧情", "性骚扰", KindContent},
+		{"绿帽NTR", "NTR", KindContent},
+		{"多人", "群P", KindContent},
+		{"3P多人", "群P", KindContent},
+		{"厕所内", "厕所", KindContent},
+		{"有码", "", KindNonContent},
+		{"薄码", "", KindNonContent},
 		{"素股", "", KindUnmapped},
 		{"孕ませ", "", KindUnmapped},
 	}
@@ -194,10 +240,10 @@ func TestDecisionsOverrideStaticTables(t *testing.T) {
 	decisions := map[string]string{
 		Normalise("SNOS"):   "剧情",
 		Normalise("巨乳"):     "", // 判为非内容
-		Normalise("新写法XYZ"): "多人",
+		Normalise("新写法XYZ"): "群P",
 	}
 	tags, unmapped := MapGenresWithDecisions([]string{"SNOS", "巨乳", "新写法XYZ", "3P"}, decisions)
-	if !slices.Equal(tags, []string{"剧情", "多人", "3P多人"}) {
+	if !slices.Equal(tags, []string{"剧情", "群P"}) {
 		t.Errorf("tags = %v", tags)
 	}
 	if len(unmapped) != 0 {

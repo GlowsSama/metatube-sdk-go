@@ -120,12 +120,21 @@ func (e *Engine) genreCounts() (map[string]int, error) {
 	counts := make(map[string]int)
 	add := func(genres []string) {
 		seen := make(map[string]struct{}, len(genres))
-		for _, g := range genres {
-			if _, ok := seen[g]; ok {
+		for _, raw := range genres {
+			name := raw
+			if tag, kind := genre.Resolve(raw); kind == genre.KindContent {
+				name = tag
+			} else if kind == genre.KindNonContent {
 				continue
 			}
-			seen[g] = struct{}{}
-			counts[g]++
+			if name == "" {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			counts[name]++
 		}
 	}
 	if e.DBDriver() == database.Postgres {

@@ -36,8 +36,8 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 		Genres: pq.StringArray{"3P", "單體作品", "3人以上"},
 	}
 	e.normalizeMovieGenres(info)
-	if got := []string(info.Genres); len(got) != 1 || got[0] != "3P多人" {
-		t.Fatalf("genres = %v, want [3P多人]", got)
+	if got := []string(info.Genres); len(got) != 1 || got[0] != "群P" {
+		t.Fatalf("genres = %v, want [群P]", got)
 	}
 	if got := info.GenresUnmapped; len(got) != 1 || got[0] != "3人以上" {
 		t.Fatalf("unmapped = %v, want [3人以上]", got)
@@ -53,7 +53,7 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 	}
 
 	// 用户决定：3人以上 -> 多人
-	if _, err := e.SetGenreDecision("3人以上", "多人"); err != nil {
+	if _, err := e.SetGenreDecision("3人以上", "群P"); err != nil {
 		t.Fatalf("set decision: %v", err)
 	}
 	// 自定义标签（不在内置词表里）也允许
@@ -65,7 +65,7 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 		t.Fatalf("custom stats = %v, err = %v", custom, err)
 	}
 	// 改回内置标签
-	if _, err := e.SetGenreDecision("3人以上", "多人"); err != nil {
+	if _, err := e.SetGenreDecision("3人以上", "群P"); err != nil {
 		t.Fatalf("set decision: %v", err)
 	}
 
@@ -75,8 +75,8 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 		Genres: pq.StringArray{"3P", "3人以上"},
 	}
 	e.normalizeMovieGenres(info2)
-	if got := []string(info2.Genres); len(got) != 2 || got[0] != "3P多人" || got[1] != "多人" {
-		t.Fatalf("genres = %v, want [3P多人 多人]", got)
+	if got := []string(info2.Genres); len(got) != 1 || got[0] != "群P" {
+		t.Fatalf("genres = %v, want [群P]", got)
 	}
 	if len(info2.GenresUnmapped) != 0 {
 		t.Fatalf("unmapped = %v, want empty", info2.GenresUnmapped)
@@ -98,8 +98,8 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 	for _, s := range stats {
 		counts[s.Name] = s.Count
 	}
-	if counts["3P多人"] != 1 {
-		t.Fatalf("3P多人 count = %d, want 1", counts["3P多人"])
+	if counts["群P"] != 1 {
+		t.Fatalf("群P count = %d, want 1", counts["群P"])
 	}
 
 	// 删除决定后回到静态表结果
@@ -165,7 +165,7 @@ func TestUnmappedListDropsCoveredTerms(t *testing.T) {
 	}
 
 	// 用户决定收录后，未收录列表不再返回该词
-	if _, err := e.SetGenreDecision("3人以上", "多人"); err != nil {
+	if _, err := e.SetGenreDecision("3人以上", "群P"); err != nil {
 		t.Fatalf("set decision: %v", err)
 	}
 	rows, err = e.ListGenreUnmapped()
