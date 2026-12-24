@@ -135,6 +135,40 @@ func TestProviderGenreSamples(t *testing.T) {
 	}
 }
 
+func TestMGSJapaneseGenreMappings(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+		kind Kind
+	}{
+		{"スレンダー", "苗条", KindContent},
+		{"細身・スレンダー", "苗条", KindContent},
+		{"ギリモザ", "薄码", KindContent},
+		{"辱め", "羞耻", KindContent},
+		{"輪姦中出し", "中出内射", KindContent},
+		{"3P～複数プレイ", "3P多人", KindContent},
+		{"オモチャ・異物挿入", "性玩具", KindContent},
+		{"アイドル・芸能人", "偶像艺人", KindContent},
+		{"パンスト・タイツ", "丝袜", KindContent},
+		{"クスコ膣内見せ", "局部特写", KindContent},
+		{"美肌・美白", "白皙", KindContent},
+		{"アナルマンコ同時挿入", "双洞齐插", KindContent},
+		{"黒人男優", "黑人", KindContent},
+		{"4K・HD", "4K", KindContent},
+		{"フルハイビジョン(FHD)", "", KindNonContent},
+		{"★週間ランク1位獲得作品", "", KindNonContent},
+		{"キャットウォーク (BLU-RAY) $13.50", "", KindNonContent},
+		{"素股", "", KindUnmapped},
+		{"孕ませ", "", KindUnmapped},
+	}
+	for _, c := range cases {
+		got, kind := Resolve(c.raw)
+		if got != c.want || kind != c.kind {
+			t.Errorf("Resolve(%q) = (%q, %v), want (%q, %v)", c.raw, got, kind, c.want, c.kind)
+		}
+	}
+}
+
 func TestDecisionsOverrideStaticTables(t *testing.T) {
 	decisions := map[string]string{
 		Normalise("SNOS"):   "剧情",
