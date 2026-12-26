@@ -13,5 +13,5 @@ var (
 	ErrInfoNotFound       = errors.New(http.StatusNotFound, "info not found")
 	ErrImageNotFound      = errors.New(http.StatusNotFound, "image not found")
 	ErrProviderNotFound   = errors.New(http.StatusNotFound, "provider not found")
-	ErrIncompleteMetadata = errors.New(http.StatusInternalServerError, "incomplete metadata")
+	ErrIncompleteMetadata = errors.New(http.StatusNotFound, "incomplete metadata")
 )

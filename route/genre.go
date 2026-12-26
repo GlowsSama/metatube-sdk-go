@@ -2,7 +2,9 @@ package route
 
 import (
 	_ "embed"
+	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -54,6 +56,54 @@ func getGenres(app *engine.Engine) gin.HandlerFunc {
 				"decisions":   decisions,
 			},
 		})
+	}
+}
+
+func getGenreProjection(app *engine.Engine) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		offset := 0
+		limit := 2000
+		if raw := c.Query("offset"); raw != "" {
+			value, err := strconv.Atoi(raw)
+			if err != nil || value < 0 {
+				abortWithStatusMessage(c, http.StatusBadRequest, fmt.Errorf("invalid offset: %s", raw))
+				return
+			}
+			offset = value
+		}
+		if raw := c.Query("limit"); raw != "" {
+			value, err := strconv.Atoi(raw)
+			if err != nil || value <= 0 {
+				abortWithStatusMessage(c, http.StatusBadRequest, fmt.Errorf("invalid limit: %s", raw))
+				return
+			}
+			if value > 5000 {
+				value = 5000
+			}
+			limit = value
+		}
+		items, total, err := app.GenreProjection(offset, limit)
+		if err != nil {
+			abortWithStatusMessage(c, http.StatusInternalServerError, err)
+			return
+		}
+		c.JSON(http.StatusOK, &responseMessage{
+			Data: gin.H{
+				"items": items,
+				"total": total,
+			},
+		})
+	}
+}
+
+func getGenreDecisions(app *engine.Engine) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		rows, err := app.ListGenreDecisions()
+		if err != nil {
+			abortWithStatusMessage(c, http.StatusInternalServerError, err)
+			return
+		}
+		c.JSON(http.StatusOK, &responseMessage{Data: rows})
 	}
 }
 

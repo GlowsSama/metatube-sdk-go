@@ -182,6 +182,9 @@ func (fz *FANZA) getDigitalMovieInfoByURL(rawURL string) (*model.MovieInfo, erro
 
 	data, err := fz.videoAPI.GetContentPageData(id, graphql.BuildContentPageDataQueryOptions(rawURL))
 	if err != nil {
+		if errors.Is(err, graphql.ErrNullResponse) {
+			return nil, provider.ErrInfoNotFound
+		}
 		return nil, err
 	}
 
@@ -850,6 +853,9 @@ func (fz *FANZA) getDigitalMovieReviewsByURL(rawURL string) (reviews []*model.Mo
 
 	data, err := fz.videoAPI.GetUserReviews(id)
 	if err != nil {
+		if errors.Is(err, graphql.ErrNullResponse) {
+			err = provider.ErrInfoNotFound
+		}
 		return
 	}
 

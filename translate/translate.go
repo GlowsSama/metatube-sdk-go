@@ -64,6 +64,11 @@ func match(name string) factory {
 	return factory{}
 }
 
+// Supported reports whether a translator with the given name is registered.
+func Supported(name string) bool {
+	return match(name).new != nil
+}
+
 func New(name string, unmarshal func(any) error) Translator {
 	f := match(name)
 	if f.new == nil {

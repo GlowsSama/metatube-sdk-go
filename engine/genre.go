@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -43,19 +44,34 @@ func (e *Engine) ListGenreDecisions() ([]model.GenreDecision, error) {
 	return rows, err
 }
 
+// cleanGenreTag 归一用户输入的自定义标签：折叠空白并拒绝 HTML/控制字符。
+func cleanGenreTag(tag string) (string, error) {
+	tag = strings.Join(strings.Fields(tag), " ")
+	if utf8.RuneCountInString(tag) > 40 {
+		return "", fmt.Errorf("tag too long: %s", tag)
+	}
+	for _, r := range tag {
+		if r < 0x20 || r == 0x7f || r == '<' || r == '>' || r == '&' || r == '"' {
+			return "", fmt.Errorf("invalid character in tag: %q", r)
+		}
+	}
+	return tag, nil
+}
+
 // SetGenreDecision 记录一条用户决定：把 rawGenre 收录成 tag（规范标签），或 tag 为空串表示判为非内容。
 func (e *Engine) SetGenreDecision(rawGenre, tag string) (*model.GenreDecision, error) {
 	key := genre.Normalise(rawGenre)
 	if key == "" {
 		return nil, fmt.Errorf("empty genre")
 	}
-	tag = strings.TrimSpace(tag)
-	if utf8.RuneCountInString(tag) > 40 {
-		return nil, fmt.Errorf("tag too long: %s", tag)
+	cleaned, err := cleanGenreTag(tag)
+	if err != nil {
+		return nil, err
 	}
+	tag = cleaned
 	row := &model.GenreDecision{
 		SourceGenre: key,
-		RawGenre:    strings.Join(strings.Fields(rawGenre), " "),
+		RawGenre:    norm.NFKC.String(strings.Join(strings.Fields(rawGenre), " ")),
 		Tag:         tag,
 		DecidedAt:   time.Now().UTC(),
 	}
@@ -81,30 +97,117 @@ func (e *Engine) DeleteGenreDecision(rawGenre string) error {
 	if err := e.db.Where("source_genre = ?", key).Delete(&model.GenreDecision{}).Error; err != nil {
 		return err
 	}
-	// 删除决定后，如果这个词重新变成未收录，放回未收录列表。
-	if _, kind := genre.Resolve(raw); kind == genre.KindUnmapped {
-		e.recordGenreUnmapped([]string{raw})
-	}
+	// 未收录列表由 ListGenreUnmapped 按库里 genres_raw 实时重算，这里不再手工累加。
+	_ = raw
 	return nil
 }
 
 // ListGenreUnmapped 列出仍未收录的流派原文（按出现次数倒序）。
-// 已经被静态词表或用户决定覆盖的旧记录不再返回，并顺手清掉。
+// 计数直接按 movie_metadata.genres_raw（缺失时回退 genres）与当前用户决定实时重算，
+// 保证与配置页展示/投影逻辑一致，而不是依赖历史累加值。
 func (e *Engine) ListGenreUnmapped() ([]model.GenreUnmapped, error) {
-	var rows []model.GenreUnmapped
-	if err := e.db.Order("count DESC, source_genre").Find(&rows).Error; err != nil {
+	decisions, _ := e.GetGenreDecisions()
+	counts := make(map[string]int)
+	rawNames := make(map[string]string)
+	add := func(rawGenres []string) {
+		for _, raw := range rawGenres {
+			key := genre.Normalise(raw)
+			if key == "" {
+				continue
+			}
+			if _, ok := decisions[key]; ok {
+				continue
+			}
+			if _, kind := genre.Resolve(raw); kind != genre.KindUnmapped {
+				continue
+			}
+			counts[key]++
+			if _, ok := rawNames[key]; !ok {
+				rawNames[key] = strings.Join(strings.Fields(raw), " ")
+			}
+		}
+	}
+	if e.DBDriver() == database.Postgres {
+		var rows []struct {
+			Genres    pq.StringArray
+			GenresRaw pq.StringArray `gorm:"column:genres_raw"`
+		}
+		if err := e.db.Model(&model.MovieInfo{}).Select("genres, genres_raw").Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			raw := row.GenresRaw
+			if len(raw) == 0 {
+				raw = row.Genres
+			}
+			add(raw)
+		}
+	} else {
+		var rows []struct {
+			Genres    string `gorm:"column:genres"`
+			GenresRaw string `gorm:"column:genres_raw"`
+		}
+		if err := e.db.Raw("SELECT COALESCE(genres, '') AS genres, COALESCE(genres_raw, '') AS genres_raw FROM movie_metadata").Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			var arr, rawArr pq.StringArray
+			if row.Genres != "" {
+				_ = arr.Scan(row.Genres)
+			}
+			if row.GenresRaw != "" {
+				_ = rawArr.Scan(row.GenresRaw)
+			}
+			raw := rawArr
+			if len(raw) == 0 {
+				raw = arr
+			}
+			add(raw)
+		}
+	}
+
+	var existing []model.GenreUnmapped
+	if err := e.db.Find(&existing).Error; err != nil {
 		return nil, err
 	}
-	decisions, _ := e.GetGenreDecisions()
-	pending := make([]model.GenreUnmapped, 0, len(rows))
+	existingByKey := make(map[string]model.GenreUnmapped, len(existing))
+	for _, row := range existing {
+		existingByKey[row.SourceGenre] = row
+	}
+
+	now := time.Now().UTC()
+	pending := make([]model.GenreUnmapped, 0, len(counts))
+	for key, count := range counts {
+		row, ok := existingByKey[key]
+		if !ok {
+			row = model.GenreUnmapped{SourceGenre: key, RawGenre: rawNames[key], Count: count, LastSeen: now}
+			_ = e.db.Create(&row).Error
+		} else {
+			row.RawGenre = rawNames[key]
+			row.Count = count
+			if row.LastSeen.IsZero() {
+				row.LastSeen = now
+			}
+			if old, okOld := existingByKey[key]; !okOld || old.Count != count || old.RawGenre != row.RawGenre {
+				_ = e.db.Model(&model.GenreUnmapped{}).Where("source_genre = ?", key).
+					Updates(map[string]interface{}{"count": count, "raw_genre": row.RawGenre}).Error
+			}
+		}
+		pending = append(pending, row)
+	}
 	stale := make([]string, 0)
-	for _, row := range rows {
-		if _, ok := decisions[row.SourceGenre]; ok {
-			stale = append(stale, row.SourceGenre)
+	for key, row := range existingByKey {
+		if _, ok := counts[key]; ok {
+			continue
+		}
+		// 历史登记过但库里当前没有对应行（或测试/旧数据未落库）时保留原记录，
+		// 但已被静态词表或用户决定覆盖的旧记录要清掉。
+		if _, decided := decisions[key]; decided {
+			stale = append(stale, key)
 			continue
 		}
 		if _, kind := genre.Resolve(row.RawGenre); kind != genre.KindUnmapped {
-			stale = append(stale, row.SourceGenre)
+			stale = append(stale, key)
 			continue
 		}
 		pending = append(pending, row)
@@ -112,17 +215,36 @@ func (e *Engine) ListGenreUnmapped() ([]model.GenreUnmapped, error) {
 	if len(stale) > 0 {
 		_ = e.db.Where("source_genre IN ?", stale).Delete(&model.GenreUnmapped{}).Error
 	}
+	sort.Slice(pending, func(i, j int) bool {
+		if pending[i].Count != pending[j].Count {
+			return pending[i].Count > pending[j].Count
+		}
+		return pending[i].SourceGenre < pending[j].SourceGenre
+	})
 	return pending, nil
 }
 
 // genreCounts 统计库里每个流派标签的影片数量。
+// 优先从原始流派 genres_raw 出发套用最新用户决定（含自定义流派），保证改了决定/建了自定义词后数量立即准确。
 func (e *Engine) genreCounts() (map[string]int, error) {
 	counts := make(map[string]int)
-	add := func(genres []string) {
+	decisions, _ := e.GetGenreDecisions()
+	add := func(rawGenres, projected []string) {
+		genres := rawGenres
+		useDecisions := len(rawGenres) > 0
+		if len(genres) == 0 {
+			genres = projected
+		}
 		seen := make(map[string]struct{}, len(genres))
 		for _, raw := range genres {
 			name := raw
-			if tag, kind := genre.Resolve(raw); kind == genre.KindContent {
+			if useDecisions {
+				tag, kind := genre.ResolveWithDecisions(raw, decisions)
+				if kind != genre.KindContent {
+					continue
+				}
+				name = tag
+			} else if tag, kind := genre.Resolve(raw); kind == genre.KindContent {
 				name = tag
 			} else if kind == genre.KindNonContent {
 				continue
@@ -139,32 +261,123 @@ func (e *Engine) genreCounts() (map[string]int, error) {
 	}
 	if e.DBDriver() == database.Postgres {
 		var rows []struct {
-			Genres pq.StringArray
+			Genres    pq.StringArray
+			GenresRaw pq.StringArray `gorm:"column:genres_raw"`
 		}
-		if err := e.db.Model(&model.MovieInfo{}).Select("genres").Scan(&rows).Error; err != nil {
+		if err := e.db.Model(&model.MovieInfo{}).Select("genres, genres_raw").Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			add(row.Genres)
+			add(row.GenresRaw, row.Genres)
 		}
 	} else {
 		// sqlite 把 pq.StringArray 存成 `{"a","b"}` 文本；历史记录可能没有流派（NULL）。
-		var rows []string
-		if err := e.db.Raw("SELECT COALESCE(genres, '') AS genres FROM movie_metadata").Scan(&rows).Error; err != nil {
+		var rows []struct {
+			Genres    string `gorm:"column:genres"`
+			GenresRaw string `gorm:"column:genres_raw"`
+		}
+		if err := e.db.Raw("SELECT COALESCE(genres, '') AS genres, COALESCE(genres_raw, '') AS genres_raw FROM movie_metadata").Scan(&rows).Error; err != nil {
 			return nil, err
 		}
-		for _, raw := range rows {
-			if raw == "" {
-				continue
+		for _, row := range rows {
+			var arr, rawArr pq.StringArray
+			if row.Genres != "" {
+				_ = arr.Scan(row.Genres)
 			}
-			var arr pq.StringArray
-			if err := arr.Scan(raw); err != nil {
-				continue
+			if row.GenresRaw != "" {
+				_ = rawArr.Scan(row.GenresRaw)
 			}
-			add(arr)
+			add(rawArr, arr)
 		}
 	}
 	return counts, nil
+}
+
+// GenreProjectionItem 是一条库内影片的流派重投影结果，供 Emby 插件写回影片 Genres。
+type GenreProjectionItem struct {
+	Provider string   `json:"provider"`
+	ID       string   `json:"id"`
+	Number   string   `json:"number"`
+	Genres   []string `json:"genres"`
+}
+
+// GenreProjection 按当前内置词表与用户决定，从 genres_raw 重新投影流派并分页返回。
+func (e *Engine) GenreProjection(offset, limit int) ([]GenreProjectionItem, int, error) {
+	decisions, err := e.GetGenreDecisions()
+	if err != nil {
+		return nil, 0, err
+	}
+	all := make([]GenreProjectionItem, 0)
+	if e.DBDriver() == database.Postgres {
+		var rows []struct {
+			Provider  string
+			ID        string
+			Number    string
+			Genres    pq.StringArray
+			GenresRaw pq.StringArray `gorm:"column:genres_raw"`
+		}
+		if err := e.db.Model(&model.MovieInfo{}).Select("provider, id, number, genres, genres_raw").Order("provider, id").Scan(&rows).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, row := range rows {
+			raw := row.GenresRaw
+			if len(raw) == 0 {
+				raw = row.Genres
+			}
+			tags, _ := genre.MapGenresWithDecisions(raw, decisions)
+			if tags == nil {
+				tags = []string{}
+			}
+			all = append(all, GenreProjectionItem{Provider: row.Provider, ID: row.ID, Number: row.Number, Genres: tags})
+		}
+	} else {
+		var rows []struct {
+			Provider  string `gorm:"column:provider"`
+			ID        string `gorm:"column:id"`
+			Number    string `gorm:"column:number"`
+			Genres    string `gorm:"column:genres"`
+			GenresRaw string `gorm:"column:genres_raw"`
+		}
+		if err := e.db.Raw("SELECT provider, id, COALESCE(number, '') AS number, COALESCE(genres, '') AS genres, COALESCE(genres_raw, '') AS genres_raw FROM movie_metadata ORDER BY provider, id").Scan(&rows).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, row := range rows {
+			var arr, rawArr pq.StringArray
+			if row.Genres != "" {
+				_ = arr.Scan(row.Genres)
+			}
+			if row.GenresRaw != "" {
+				_ = rawArr.Scan(row.GenresRaw)
+			}
+			raw := rawArr
+			if len(raw) == 0 {
+				raw = arr
+			}
+			tags, _ := genre.MapGenresWithDecisions(raw, decisions)
+			if tags == nil {
+				tags = []string{}
+			}
+			all = append(all, GenreProjectionItem{Provider: row.Provider, ID: row.ID, Number: row.Number, Genres: tags})
+		}
+	}
+	total := len(all)
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
+		limit = 2000
+	}
+	if limit > 5000 {
+		limit = 5000
+	}
+	if offset >= total {
+		return []GenreProjectionItem{}, total, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return all[offset:end], total, nil
 }
 
 // GenreStats 统计每个规范标签在库里的影片数量（按 CanonicalTags 的顺序返回）。

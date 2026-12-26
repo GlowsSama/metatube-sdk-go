@@ -41,6 +41,11 @@ func getTranslate() gin.HandlerFunc {
 			return
 		}
 
+		if !translate.Supported(query.Engine) {
+			abortWithStatusMessage(c, http.StatusBadRequest, translate.ErrTranslator)
+			return
+		}
+
 		decode := func(v any) error {
 			return decoder.Decode(v, c.Request.URL.Query())
 		}

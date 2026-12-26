@@ -23,6 +23,7 @@ func New(app *engine.Engine, v auth.Validator) *gin.Engine {
 		// register middleware
 		r.Use(logger(), recovery())
 		// fallback behavior
+		r.HandleMethodNotAllowed = true
 		r.NoRoute(notFound())
 		r.NoMethod(notAllowed())
 	}
@@ -91,6 +92,8 @@ func New(app *engine.Engine, v auth.Validator) *gin.Engine {
 		genres := private.Group("/genres")
 		{
 			genres.GET("", getGenres(app))
+			genres.GET("/projection", getGenreProjection(app))
+			genres.GET("/decisions", getGenreDecisions(app))
 			genres.PUT("/decisions", setGenreDecision(app))
 			genres.DELETE("/decisions", deleteGenreDecision(app))
 		}

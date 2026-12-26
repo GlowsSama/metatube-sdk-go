@@ -250,3 +250,18 @@ func TestDecisionsOverrideStaticTables(t *testing.T) {
 		t.Errorf("unmapped = %v, want empty", unmapped)
 	}
 }
+
+func TestCanonicalTagsAreIdempotentAndCollectionsIgnored(t *testing.T) {
+	canonicals := []string{"兔女郎", "女医生", "紧身衣", "萝莉", "裸体围裙", "赛车女郎", "饮尿", "M字开腿", "NTR", "OL制服", "VR"}
+	for _, raw := range canonicals {
+		got, kind := Resolve(raw)
+		if kind != KindContent || got != raw {
+			t.Errorf("Resolve(%q) = (%q, %v), want (%q, %v)", raw, got, kind, raw, KindContent)
+		}
+	}
+	for _, raw := range []string{"精选合集", "精選合集"} {
+		if got, kind := Resolve(raw); kind != KindNonContent {
+			t.Errorf("Resolve(%q) = (%q, %v), want non-content", raw, got, kind)
+		}
+	}
+}

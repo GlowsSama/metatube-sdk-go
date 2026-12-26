@@ -159,6 +159,9 @@ func TestUnmappedListDropsCoveredTerms(t *testing.T) {
 		Genres: pq.StringArray{"3人以上"},
 	}
 	e.normalizeMovieGenres(info)
+	if err := e.db.Create(info).Error; err != nil {
+		t.Fatalf("seed movie: %v", err)
+	}
 	rows, err := e.ListGenreUnmapped()
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("rows = %v, err = %v", rows, err)
@@ -191,5 +194,25 @@ func TestGenreStatsHandlesNullGenres(t *testing.T) {
 	}
 	if _, err := e.GenreStats(); err != nil {
 		t.Fatalf("GenreStats with NULL genres: %v", err)
+	}
+}
+
+func TestGenreDecisionRejectsDirtyTagAndNormalisesSource(t *testing.T) {
+	e := newGenreTestEngine(t, "engine-genre-sanitize-test")
+	if _, err := e.SetGenreDecision("3人以上", "<script>"); err == nil {
+		t.Fatalf("expected dirty tag to be rejected")
+	}
+	if _, err := e.SetGenreDecision("3人以上", "a\tb"); err != nil {
+		t.Fatalf("whitespace in tag should be collapsed: %v", err)
+	}
+	row, err := e.SetGenreDecision("ＡＩ生成作品", "AI生成")
+	if err != nil {
+		t.Fatalf("set decision: %v", err)
+	}
+	if row.SourceGenre != "ai生成作品" {
+		t.Fatalf("source = %q", row.SourceGenre)
+	}
+	if row.RawGenre != "AI生成作品" {
+		t.Fatalf("raw = %q", row.RawGenre)
 	}
 }

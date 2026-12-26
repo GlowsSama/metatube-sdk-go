@@ -3,6 +3,7 @@ package badge
 import (
 	"fmt"
 	"image"
+	"net/url"
 	"time"
 
 	"github.com/jellydator/ttlcache/v3"
@@ -22,6 +23,16 @@ var (
 func init() {
 	// start badge cache.
 	go badgeCache.Start()
+}
+
+// IsValidTarget reports whether target is an embedded badge name or an http(s) URL.
+func IsValidTarget(target string) bool {
+	switch target {
+	case "zimu.png", "u.png", "uc.png":
+		return true
+	}
+	u, err := url.ParseRequestURI(target)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 func Badge(src image.Image, badge string) (image.Image, error) {

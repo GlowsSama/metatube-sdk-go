@@ -119,6 +119,10 @@ func getImage(app *engine.Engine, typ imageType) gin.HandlerFunc {
 		}
 
 		if query.Badge != "" {
+			if !badge.IsValidTarget(query.Badge) {
+				abortWithStatusMessage(c, http.StatusBadRequest, "invalid badge")
+				return
+			}
 			if img, err = badge.Badge(img, query.Badge); err != nil {
 				abortWithError(c, err)
 				return
