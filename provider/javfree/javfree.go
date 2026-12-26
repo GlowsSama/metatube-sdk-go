@@ -35,14 +35,9 @@ const (
 	movieURL  = "https://javfree.me/ja/%s/" // CloudFlare 301-redirects to the real article page on access
 	searchURL = "https://javfree.me/?s=%s"
 	// Cover and preview images are hosted on the cf.javfree.me Cloudflare CDN.
-	// IMPORTANT: this CDN sits behind a Cloudflare Managed Challenge that blocks
-	// headless HTTP clients — metatube-server's fetch receives a 200 response that
-	// actually wraps an HTML challenge page, never the real JPEG. A real browser
-	// passes the challenge, so the image loads fine when you open the site manually,
-	// but the server can NEVER download it. WORKAROUND: resolveCoverFromDMM() borrows
-	// the cover art from DMM's pics.dmm.co.jp CDN, which is reachable server-side and
-	// returns the real image, so artwork works without switching providers by hand.
-	coverURL = "https://cf.javfree.me/cover/500x333/%s.jpg"
+	// The article page now uses /HLIC/ image paths; parse the first image from the
+	// entry content and fall back to DMM's reachable CDN when necessary.
+	coverURL = "https://cf.javfree.me/HLIC/%s.jpg"
 )
 
 // Title looks like "[HD][MIDE-980] Movie Title Actress"; it may start with multiple bracketed blocks:
@@ -65,6 +60,8 @@ var (
 	reSummaryURL = regexp.MustCompile(`https?://`)
 	// DMM/FANZA content id = series letters + digits, e.g. "mida" + "277".
 	reDMMCID = regexp.MustCompile(`^([a-z]+)(\d+)$`)
+	// Metadata lines in entry-content look like "ジャンル： ...".
+	reMetaLine = regexp.MustCompile(`^([^：:]+)[：:]\s*(.*)$`)
 )
 
 // Split the leading bracketed blocks of the title; returns (candidate IDs, stripped title body)
@@ -285,12 +282,6 @@ func (javfree *JAVFREE) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo,
 		Actors:        []string{},
 		PreviewImages: []string{},
 		Genres:        []string{},
-		// NOTE: these default to cf.javfree.me, which is unreachable server-side
-		// (Cloudflare Managed Challenge, see the coverURL const). They are replaced
-		// by resolveCoverFromDMM() with a reachable DMM CDN image when one is found,
-		// so artwork works without switching providers by hand.
-		CoverURL: fmt.Sprintf(coverURL, strings.ToUpper(id)),
-		ThumbURL: fmt.Sprintf(coverURL, strings.ToUpper(id)),
 	}
 
 	c := javfree.ClonedCollector()
@@ -316,10 +307,71 @@ func (javfree *JAVFREE) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo,
 		}
 	})
 
-	// Preview images: entry-content is filled by JS dynamically; best-effort only
+	// Preview images: entry-content is filled by JS dynamically; the first image is
+	// also the current cover on the new /HLIC/ template.
 	c.OnXML(`//div[@class="entry-content"]//img`, func(e *colly.XMLElement) {
 		if src := strings.TrimSpace(e.Attr("src")); src != "" {
-			info.PreviewImages = append(info.PreviewImages, e.Request.AbsoluteURL(src))
+			abs := e.Request.AbsoluteURL(src)
+			if info.CoverURL == "" {
+				info.CoverURL = abs
+				info.ThumbURL = abs
+			} else if abs != info.CoverURL {
+				info.PreviewImages = append(info.PreviewImages, abs)
+			}
+		}
+	})
+
+	// Metadata block: parse 発売日/収録時間/監督/シリーズ/メーカー/レーベル/ジャンル lines.
+	c.OnXML(`//div[@class="entry-content"]//p`, func(e *colly.XMLElement) {
+		lines := paragraphLines(e)
+		for _, line := range lines {
+			m := reMetaLine.FindStringSubmatch(line)
+			if len(m) != 3 {
+				continue
+			}
+			key := strings.TrimSpace(m[1])
+			value := strings.TrimSpace(m[2])
+			if value == "" || value == "-" || value == "—-" || value == "—" {
+				continue
+			}
+			switch key {
+			case "発売日", "販売日", "配信開始日", "公開日":
+				if dm := reReleaseDate.FindStringSubmatch(value); dm != nil {
+					info.ReleaseDate = parser.ParseDate(dm[1])
+				}
+			case "収録時間":
+				if info.Runtime == 0 {
+					info.Runtime = parser.ParseRuntime(value)
+				}
+			case "出演者", "出演女優":
+				if len(info.Actors) == 0 {
+					info.Actors = append(info.Actors, strings.Fields(value)...)
+				}
+			case "監督":
+				if info.Director == "" {
+					info.Director = value
+				}
+			case "シリーズ":
+				if info.Series == "" {
+					info.Series = value
+				}
+			case "メーカー":
+				if info.Maker == "" {
+					info.Maker = value
+				}
+			case "レーベル":
+				if info.Label == "" {
+					info.Label = value
+				}
+			case "ジャンル":
+				if len(info.Genres) == 0 {
+					for _, g := range strings.Fields(value) {
+						if g != "" {
+							info.Genres = append(info.Genres, g)
+						}
+					}
+				}
+			}
 		}
 	})
 
@@ -359,9 +411,13 @@ func (javfree *JAVFREE) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo,
 	if err = c.Visit(info.Homepage); err != nil {
 		return
 	}
-	// JAVFREE's own artwork CDN is unreachable server-side (see the coverURL const), so borrow
-	// cover art from DMM's CDN automatically whenever an image is actually reachable there,
-	// instead of requiring the user to switch providers by hand.
+	if info.CoverURL == "" {
+		fallback := fmt.Sprintf(coverURL, strings.ToUpper(id))
+		info.CoverURL = fallback
+		info.ThumbURL = fallback
+	}
+	// Prefer DMM's high-resolution JPEG cover when available, but keep the page's
+	// /HLIC/ image as fallback for titles DMM does not have.
 	if cover, thumb := javfree.resolveCoverFromDMM(info.Number); cover != "" {
 		info.CoverURL = cover
 		if thumb != "" {
@@ -382,8 +438,8 @@ func (javfree *JAVFREE) SearchMovie(keyword string) (results []*model.MovieSearc
 		id, _ := javfree.ParseMovieIDFromURL(homepage)
 		title := strings.TrimSpace(e.ChildText(`.//h2[@class="entry-title"]/a`))
 		thumb := e.Request.AbsoluteURL(e.ChildAttr(`.//div[@class="thumbnail-wrap"]/img`, "src"))
-		cover := ""
-		if id != "" {
+		cover := thumb
+		if cover == "" && id != "" {
 			cover = fmt.Sprintf(coverURL, strings.ToUpper(id))
 		}
 		results = append(results, &model.MovieSearchResult{
@@ -396,8 +452,19 @@ func (javfree *JAVFREE) SearchMovie(keyword string) (results []*model.MovieSearc
 			CoverURL: cover,
 		})
 	})
-	err = c.Visit(fmt.Sprintf(searchURL, url.QueryEscape(keyword)))
-	return
+	visitErr := c.Visit(fmt.Sprintf(searchURL, url.QueryEscape(keyword)))
+	if len(results) == 0 {
+		if id := javfree.NormalizeMovieID(keyword); id != "" {
+			if info, infoErr := javfree.GetMovieInfoByID(id); infoErr == nil && info.IsValid() {
+				results = append(results, info.ToSearchResult())
+				return results, nil
+			}
+		}
+	}
+	if visitErr != nil {
+		return nil, visitErr
+	}
+	return results, nil
 }
 
 func init() {

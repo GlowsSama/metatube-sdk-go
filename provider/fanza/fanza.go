@@ -64,6 +64,7 @@ const (
 const regionNotAvailable = "not-available-in-your-region"
 
 var (
+	summaryBreakTagRe    = regexp.MustCompile(`(?i)<br\s*/?>`)
 	errContentIDNotFound = errors.New("content-id-not-found")
 	errRequireNewHandler = errors.New("require-new-handler")
 	fanzaCIDPathRe       = regexp.MustCompile(`/cid=([^/?]+)`)
@@ -174,6 +175,10 @@ func (fz *FANZA) GetMovieInfoByURL(rawURL string) (*model.MovieInfo, error) {
 	return fz.getMonoMovieInfoByURL(rawURL)
 }
 
+func cleanSummary(summary string) string {
+	return strings.TrimSpace(summaryBreakTagRe.ReplaceAllString(summary, "\n"))
+}
+
 func (fz *FANZA) getDigitalMovieInfoByURL(rawURL string) (*model.MovieInfo, error) {
 	id, err := fz.ParseMovieIDFromURL(rawURL)
 	if err != nil {
@@ -192,7 +197,7 @@ func (fz *FANZA) getDigitalMovieInfoByURL(rawURL string) (*model.MovieInfo, erro
 		ID:            data.PPVContent.ID,
 		Number:        data.PPVContent.MakerContentID,
 		Title:         data.PPVContent.Title,
-		Summary:       data.PPVContent.Description,
+		Summary:       cleanSummary(data.PPVContent.Description),
 		Provider:      fz.Name(),
 		Homepage:      fmt.Sprintf(movieDigitalURL, strings.ToLower(data.PPVContent.Floor), data.PPVContent.ID),
 		ThumbURL:      data.PPVContent.PackageImage.MediumURL,

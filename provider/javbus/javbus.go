@@ -44,6 +44,7 @@ var (
 	errVerificationRequired = errors.New("JavBus age verification required")
 	labelNumberRe           = regexp.MustCompile(`(?i)^([a-z]{2,})(\d+)$`)
 	specialMovieRe          = regexp.MustCompile(`^(?i)([\d-_]{4,}|[a-z]{1,4}\d{2,4}|heyzo[-_].+)$`)
+	javBusTitleSuffixRe     = regexp.MustCompile(`(?i)\s*-\s*(?:アダルト動画.*|JavBus.*)$`)
 )
 
 type JavBus struct {
@@ -112,7 +113,7 @@ func (bus *JavBus) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo, err 
 
 	// Image+Title
 	c.OnXML(`//a[@class="bigImage"]/img`, func(e *colly.XMLElement) {
-		info.Title = e.Attr("title")
+		info.Title = cleanJavBusTitle(e.Attr("title"))
 		info.CoverURL = e.Request.AbsoluteURL(e.Attr("src"))
 	})
 
@@ -285,6 +286,10 @@ func (bus *JavBus) filterSearchResults(results []*model.MovieSearchResult, keywo
 		filtered = append(filtered, result)
 	}
 	return filtered
+}
+
+func cleanJavBusTitle(title string) string {
+	return strings.TrimSpace(javBusTitleSuffixRe.ReplaceAllString(title, ""))
 }
 
 func isVerificationResponse(r *colly.Response) bool {
