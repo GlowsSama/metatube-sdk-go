@@ -9,7 +9,7 @@ import (
 )
 
 func TestPoolNormalizesDeduplicatesAndAcceptsUnlimitedDomains(t *testing.T) {
-	primary, err := url.Parse("https://javdb.com/")
+	primary, err := url.Parse("https://missav.ws/")
 	require.NoError(t, err)
 
 	pool := New()
@@ -22,7 +22,7 @@ func TestPoolNormalizesDeduplicatesAndAcceptsUnlimitedDomains(t *testing.T) {
 	}))
 
 	assert.Equal(t, []string{
-		"https://javdb.com/",
+		"https://missav.ws/",
 		"https://www.backup-one.example/",
 		"http://backup-two.example:8080/",
 		"https://backup-three.example/",
@@ -38,7 +38,7 @@ func TestPoolNormalizesDeduplicatesAndAcceptsUnlimitedDomains(t *testing.T) {
 		"backup-six.example",
 	}))
 	assert.Equal(t, []string{
-		"https://javdb.com/",
+		"https://missav.ws/",
 		"https://backup-one.example/",
 		"https://backup-two.example/",
 		"https://backup-three.example/",
@@ -49,7 +49,7 @@ func TestPoolNormalizesDeduplicatesAndAcceptsUnlimitedDomains(t *testing.T) {
 }
 
 func TestPoolMatchesConfiguredHosts(t *testing.T) {
-	primary, err := url.Parse("https://javdb.com/")
+	primary, err := url.Parse("https://missav.ws/")
 	require.NoError(t, err)
 
 	pool := New()
@@ -59,7 +59,7 @@ func TestPoolMatchesConfiguredHosts(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, pool.Matches(primary, backup))
 
-	primaryWithWww, err := url.Parse("https://www.javdb.com/v/example")
+	primaryWithWww, err := url.Parse("https://www.missav.ws/v/example")
 	require.NoError(t, err)
 	assert.True(t, pool.Matches(primary, primaryWithWww))
 

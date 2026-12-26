@@ -36,23 +36,28 @@ Metadata Tube SDK in Golang.
 - 20+ providers
 - Text translation
 
-`JavDB` supports public number searches and detail-page metadata, including title,
-cover, release date, runtime, rating, director, maker, label, series, genres,
-actors, and preview images. Standard numbers such as `SONE-065` are searched and
-then resolved through their detail page. Opaque detail-page IDs keep JavDB's
-original case, for example `https://javdb.com/v/wKg2O2`.
+## Providers
 
-FC2 numbers remain supported through public search results and keep numeric IDs
-for backward compatibility, for example
-`https://javdb.com/search?q=FC2-3119569&f=all`. FC2 detail pages that require a
-login use the public search card instead.
+Metadata providers are registered at startup and exposed through
+`/v1/providers`. Movie providers include Japanese and international sources
+such as `FANZA`, `HEYZO`, `DUGA`, `SOD`, `JavLibrary`, `JavBus`, `MissAV`,
+`AVMOO`, `AVSOX`, `FC2`, `FC2CMADB`, `FC2DB`, `FC2HUB`, `Fantia`, `MGS`,
+`Caribbeancom`, `1Pondo`, `10Musume`, `Pacopacomama`, `Muramura`, and others.
+
+Standard numbers such as `SONE-065` are resolved through the selected provider.
+HEYZO uses numeric IDs such as `0841` (or `HEYZO-0841`) and DUGA uses lowercase
+work IDs such as `glory-4262`. SOD keeps standard numbers such as `START-695`
+and can enrich recent SOD releases with metadata from FANZA.
 
 ## FlareSolverr
 
 Providers backed by the shared Colly scraper can use a
 [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) endpoint to solve
-Cloudflare challenges. Requests are attempted directly first; FlareSolverr is
-only called for Cloudflare challenge responses.
+Cloudflare challenges and other anti-bot responses. Most providers attempt
+direct HTTP requests first and call FlareSolverr only for challenge responses.
+HEYZO prefers FlareSolverr when configured because bare HTTP requests to its
+detail pages are rejected; DUGA falls back to FlareSolverr when its checkjs
+cookie flow still returns a loading/503 page.
 
 The recommended setup is to enter the FlareSolverr endpoint in the MetaTube
 Jellyfin/Emby plugin configuration. The plugin synchronizes it with the server
@@ -64,15 +69,16 @@ the FlareSolverr container's service name (for example
 `http://flaresolverr:8191/v1`) rather than `localhost`, which points back to the
 MetaTube container.
 
-Server environment variables can still provide an initial configuration:
+Server environment variables can still provide an initial configuration for
+individual providers, for example:
 
 ```sh
-MT_MOVIE_PROVIDER_JAVDB__FLARESOLVERR=http://192.168.1.10:8191/v1
+MT_MOVIE_PROVIDER_HEYZO__FLARESOLVERR=http://192.168.1.10:8191/v1
 ```
 
-`MT_PROVIDER_JAVDB__FLARESOLVERR` applies the same setting globally to both
-movie and actor providers. A setting synchronized by the plugin takes effect at
-runtime and overrides the startup value.
+The same `flaresolverr` key can be set per provider (or globally with
+`MT_PROVIDER_<PROVIDER>__FLARESOLVERR`). A setting synchronized by the plugin
+takes effect at runtime and overrides the startup value.
 
 ## Installation
 

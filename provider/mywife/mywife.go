@@ -75,7 +75,21 @@ func (mw *MyWife) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo, err e
 
 	// Title
 	c.OnXML(`/html/head/title`, func(e *colly.XMLElement) {
-		info.Title = strings.TrimSpace(e.Text)
+		title := strings.TrimSpace(e.Text)
+		title = regexp.MustCompile(`\s*[|｜]\s*セレブクラブ舞ワイフ.*$`).ReplaceAllString(title, "")
+		info.Title = strings.TrimSpace(title)
+	})
+
+	// Actor (model name from the profile thumbnail alt text)
+	c.OnXML(`//div[@class="modelwaku0"]/img`, func(e *colly.XMLElement) {
+		if name := strings.TrimSpace(e.Attr("alt")); name != "" {
+			for _, existing := range info.Actors {
+				if existing == name {
+					return
+				}
+			}
+			info.Actors = append(info.Actors, name)
+		}
 	})
 
 	// Summary (Part1)

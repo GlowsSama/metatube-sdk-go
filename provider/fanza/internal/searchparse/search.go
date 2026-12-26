@@ -123,6 +123,8 @@ func (p *SearchPageParser) Parse(resp *ResponseWrapper) error {
 
 	reader := strings.NewReader(p.data)
 	scanner := bufio.NewScanner(reader)
+	// Next.js inline JSON chunks on some result pages exceed default 64KB line limit.
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 
 	extractor := regexp.MustCompile(`^\w:(\[.+])`)
 	var jsonContent []byte

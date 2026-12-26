@@ -780,6 +780,7 @@ func (fz *FANZA) filterSearchResults(results []*model.MovieSearchResult, keyword
 
 	filtered := make([]*model.MovieSearchResult, 0, len(results))
 	seen := make(map[string]struct{}, len(results))
+	seenNumber := make(map[string]struct{}, len(results))
 	for _, result := range results {
 		if result == nil || !searchResultMatchesNumber(result, target) {
 			continue
@@ -787,6 +788,14 @@ func (fz *FANZA) filterSearchResults(results []*model.MovieSearchResult, keyword
 		key := result.Provider + "\x00" + result.ID + "\x00" + result.Homepage
 		if _, exists := seen[key]; exists {
 			continue
+		}
+		// 同一番号常有数字版/DOD下载版/实体版等多个条目，字段略有差异，
+		// 只保留 FANZA 搜索排序后的第一条（通常即官方首选条目）。
+		if nk := normalizeNumberKey(result.Number); nk != "" {
+			if _, exists := seenNumber[nk]; exists {
+				continue
+			}
+			seenNumber[nk] = struct{}{}
 		}
 		seen[key] = struct{}{}
 		filtered = append(filtered, result)

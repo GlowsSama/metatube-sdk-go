@@ -56,7 +56,7 @@ func TestTransportFallsBackOnCloudflareChallenge(t *testing.T) {
 		return jsonResponse(apiResponse{
 			Status: "ok",
 			Solution: &solution{
-				URL:    "https://javdb.com/search?q=FC2-1",
+				URL:    "https://example.com/search?q=FC2-1",
 				Status: http.StatusOK,
 				Headers: map[string]string{
 					"Content-Type": "text/html; charset=utf-8",
@@ -79,7 +79,7 @@ func TestTransportFallsBackOnCloudflareChallenge(t *testing.T) {
 	transport.solver = solver
 	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 
-	resp, err := client.Get("https://javdb.com/search?q=FC2-1")
+	resp, err := client.Get("https://example.com/search?q=FC2-1")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -88,7 +88,7 @@ func TestTransportFallsBackOnCloudflareChallenge(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "<html>solved</html>", string(body))
 	assert.Equal(t, "request.get", payload.Cmd)
-	assert.Equal(t, "https://javdb.com/search?q=FC2-1", payload.URL)
+	assert.Equal(t, "https://example.com/search?q=FC2-1", payload.URL)
 	assert.Positive(t, payload.MaxTimeout)
 	assert.Contains(t, resp.Header.Get("Set-Cookie"), "cf_clearance=token")
 }
@@ -178,7 +178,7 @@ func TestTransportReplaysPostBodyAndCookiesThroughFlareSolverr(t *testing.T) {
 				Cookies: []cookie{{
 					Name:   "session",
 					Value:  "signed-in",
-					Domain: "javdb.com",
+					Domain: "example.com",
 					Path:   "/",
 				}},
 			},
@@ -188,7 +188,7 @@ func TestTransportReplaysPostBodyAndCookiesThroughFlareSolverr(t *testing.T) {
 	transport := NewTransport(direct)
 	transport.solver = solver
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	req, err := http.NewRequest(http.MethodPost, "https://javdb.com/auth/signin", strings.NewReader(requestBody))
+	req, err := http.NewRequest(http.MethodPost, "https://example.com/auth/signin", strings.NewReader(requestBody))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Cookie", "csrf=token")

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +42,7 @@ func searchCard(detailID, number, title, cover string) string {
 
 func detailPage(number, title, cover string) string {
 	return fmt.Sprintf(`<!doctype html><html><head>
+<link rel="canonical" href="/ja/javlikjz7a.html">
 <meta property="og:image" content="/fallback.jpg">
 </head><body>
 <div id="video_title"><h3>%s</h3></div>
@@ -73,6 +76,8 @@ func TestJavLibrary_NormalizeAndParseURL(t *testing.T) {
 	for input, want := range map[string]string{
 		"https://www.javlibrary.com/ja/vl_searchbyid.php?keyword=IPZ-950": "IPZ-950",
 		"https://www.javlibrary.com/ja/javlikjz7a.html":                   "javlikjz7a",
+		"https://www.javlibrary.com/ja/?v=javlikjz7a":                     "javlikjz7a",
+		"https://javlibrary.com/ja/?v=JAVLIKJZ7A":                         "javlikjz7a",
 	} {
 		id, err := jl.ParseMovieIDFromURL(input)
 		require.NoError(t, err)
@@ -259,4 +264,154 @@ func TestJavLibrary_LiveFlareSolverr(t *testing.T) {
 			)
 		})
 	}
+}
+
+func TestJavLibrary_ExplicitFlareSolverrSoftChallengeAndCache(t *testing.T) {
+	var targetHits, flareHits int
+	var mu sync.Mutex
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		targetHits++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, `<html><body>正在執行安全驗證</body></html>`)
+	}))
+	t.Cleanup(target.Close)
+
+	flare := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Cmd           string `json:"cmd"`
+			URL           string `json:"url"`
+			WaitInSeconds int    `json:"waitInSeconds"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+		assert.Equal(t, "request.get", payload.Cmd)
+		assert.GreaterOrEqual(t, payload.WaitInSeconds, 1)
+		mu.Lock()
+		flareHits++
+		mu.Unlock()
+		response := ""
+		switch {
+		case strings.Contains(payload.URL, "/vl_searchbyid.php"):
+			response = searchCard("javlikjz7a", "IPZ-950", "Solved search", "/solved-search.jpg")
+		case strings.Contains(payload.URL, "/javlikjz7a.html"):
+			response = detailPage("IPZ-950", "IPZ-950 Solved detail", "/solved-cover.jpg")
+		default:
+			t.Errorf("unexpected FlareSolverr URL: %s", payload.URL)
+		}
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"status": "ok",
+			"solution": map[string]any{
+				"url":      payload.URL,
+				"status":   http.StatusOK,
+				"response": response,
+			},
+		}))
+	}))
+	t.Cleanup(flare.Close)
+
+	jl := New()
+	jl.Scraper = scraper.NewDefaultScraper(Name, target.URL+"/", Priority, language.Japanese)
+	require.NoError(t, jl.SetFlareSolverr(flare.URL+"/v1"))
+
+	info, err := jl.GetMovieInfoByID("IPZ-950")
+	require.NoError(t, err)
+	assert.Equal(t, "Solved detail", info.Title)
+	assert.Equal(t, target.URL+"/solved-cover.jpg", info.CoverURL)
+
+	mu.Lock()
+	firstTargetHits, firstFlareHits := targetHits, flareHits
+	mu.Unlock()
+	require.Equal(t, 2, firstFlareHits)
+
+	info2, err := jl.GetMovieInfoByID("IPZ-950")
+	require.NoError(t, err)
+	assert.Equal(t, info.Title, info2.Title)
+	results, err := jl.SearchMovie("IPZ-950")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	info3, err := jl.GetMovieInfoByURL(target.URL + "/ja/javlikjz7a.html")
+	require.NoError(t, err)
+	assert.Equal(t, info.Title, info3.Title)
+
+	mu.Lock()
+	assert.Equal(t, firstFlareHits, flareHits, "cached pages must not hit FlareSolverr again")
+	assert.Equal(t, firstTargetHits, targetHits, "cached pages must not hit the target again")
+	mu.Unlock()
+}
+
+func TestJavLibrary_404ReturnsInfoNotFound(t *testing.T) {
+	jl := newTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.NotFound(w, nil)
+	})
+	_, err := jl.GetMovieInfoByID("IPZ-950")
+	assert.ErrorIs(t, err, provider.ErrInfoNotFound)
+
+	jl2 := newTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<html><head><title>404 Not Found</title></head><body>Page not found</body></html>`)
+	})
+	_, err = jl2.SearchMovie("IPZ-950")
+	assert.ErrorIs(t, err, provider.ErrInfoNotFound)
+}
+
+func TestJavLibrary_SummaryAndPreviewImagesStayEmpty(t *testing.T) {
+	page := strings.Replace(detailPage("IPZ-950", "IPZ-950 Title", "/cover.jpg"),
+		"</body>", `<div id="video_comment">面白かったです</div>
+<div class="video"><div class="id">OTHER-001</div><div class="title">Recommended</div></div>
+</body>`, 1)
+	jl := newTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, page)
+	})
+	base, _ := url.Parse(jl.URL().String())
+	info, err := jl.parseMovieInfo([]byte(page), "javlikjz7a", jl.detailURL("javlikjz7a"))
+	require.NoError(t, err)
+	assert.Empty(t, info.Summary)
+	assert.Empty(t, info.PreviewImages)
+	assert.Equal(t, "Title", info.Title)
+	_ = base
+}
+
+func TestJavLibrary_GetMovieInfoByIDSelectsExactNumber(t *testing.T) {
+	jl := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ja/vl_searchbyid.php":
+			fmt.Fprint(w, searchCard("javlikjz7b", "IPZZ-950", "Related", "/related.jpg")+
+				searchCard("javlikjz7a", "IPZ-950", "Exact", "/exact.jpg"))
+		case "/ja/javlikjz7a.html":
+			fmt.Fprint(w, detailPage("IPZ-950", "IPZ-950 Exact detail", "/cover.jpg"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	info, err := jl.GetMovieInfoByID("IPZ-950")
+	require.NoError(t, err)
+	assert.Equal(t, "javlikjz7a", info.ID)
+	assert.Equal(t, "IPZ-950", info.Number)
+
+	jlRelatedOnly := newTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, searchCard("javlikjz7b", "IPZZ-950", "Related", "/related.jpg"))
+	})
+	_, err = jlRelatedOnly.GetMovieInfoByID("IPZ-950")
+	assert.ErrorIs(t, err, provider.ErrInfoNotFound)
+}
+
+func TestJavLibrary_SearchReturnsDetailPageWithCanonicalURL(t *testing.T) {
+	jl := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ja/vl_searchbyid.php", "/ja/javlikjz7a.html":
+			fmt.Fprint(w, detailPage("IPZ-950", "IPZ-950 Direct detail", "/cover.jpg"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	results, err := jl.SearchMovie("IPZ-950")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "javlikjz7a", results[0].ID)
+	assert.Equal(t, jl.URL().String()+"ja/javlikjz7a.html", results[0].Homepage)
+
+	info, err := jl.GetMovieInfoByID("IPZ-950")
+	require.NoError(t, err)
+	assert.Equal(t, "javlikjz7a", info.ID)
+	assert.Equal(t, jl.URL().String()+"ja/javlikjz7a.html", info.Homepage)
 }

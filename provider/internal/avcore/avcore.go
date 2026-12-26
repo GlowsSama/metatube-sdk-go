@@ -66,7 +66,7 @@ func (p *Provider) SetFlareSolverr(endpoint string) error {
 	var client *flaresolverr.Client
 	if strings.TrimSpace(endpoint) != "" {
 		var err error
-		client, err = flaresolverr.NewClient(endpoint, time.Minute)
+		client, err = flaresolverr.NewClient(endpoint, 120*time.Second)
 		if err != nil {
 			return err
 		}
@@ -196,10 +196,17 @@ func (p *Provider) fetchPage(rawURL string) ([]byte, error) {
 		if len(r.Body) > 0 {
 			body = append([]byte(nil), r.Body...)
 		}
+		if r.StatusCode == http.StatusNotFound {
+			responseErr = provider.ErrInfoNotFound
+			return
+		}
 		responseErr = fmt.Errorf("%s: request failed with HTTP %d: %w", p.Name(), r.StatusCode, err)
 	})
 
 	visitErr := c.Visit(rawURL)
+	if errors.Is(responseErr, provider.ErrInfoNotFound) {
+		return nil, provider.ErrInfoNotFound
+	}
 	if len(body) > 0 {
 		if err := detectPageError(body); err != nil {
 			return nil, err
@@ -234,20 +241,46 @@ func (p *Provider) fetchRenderedPage(rawURL string) ([]byte, error) {
 	headers := make(http.Header)
 	headers.Set("Accept-Language", "ja-JP,ja;q=0.9")
 	headers.Set("Referer", p.URL().String())
-	body, err := client.Get(context.Background(), rawURL, headers)
-	if err != nil {
-		return nil, fmt.Errorf("%s: render SPA page with FlareSolverr: %w", p.Name(), err)
+	var lastErr error
+	// The source sites serve an empty SPA shell (HTTP 200) for unknown slugs.
+	// Track whether every attempt only returned that shell so the caller can
+	// map it to ErrInfoNotFound instead of a generic 500.
+	shellOnly := true
+	for attempt, wait := range []int{4, 5} {
+		sol, err := client.Do(context.Background(), http.MethodGet, rawURL,
+			flaresolverr.RequestOptions{Headers: headers, WaitInSeconds: wait})
+		if err != nil {
+			shellOnly = false
+			lastErr = fmt.Errorf("%s: render SPA page with FlareSolverr: %w", p.Name(), err)
+			continue
+		}
+		if sol != nil && sol.Status == http.StatusNotFound {
+			return nil, provider.ErrInfoNotFound
+		}
+		if sol == nil || len(sol.Body) == 0 {
+			shellOnly = false
+			lastErr = fmt.Errorf("%s: FlareSolverr returned an empty response", p.Name())
+			continue
+		}
+		body := []byte(sol.Body)
+		if err := detectPageError(body); err != nil {
+			shellOnly = false
+			lastErr = err
+			continue
+		}
+		if isSPAAppShell(body) {
+			lastErr = fmt.Errorf("%s: FlareSolverr did not render SPA content (attempt %d)", p.Name(), attempt+1)
+			continue
+		}
+		return body, nil
 	}
-	if len(body) == 0 {
-		return nil, fmt.Errorf("%s: FlareSolverr returned an empty response", p.Name())
+	if shellOnly {
+		return nil, provider.ErrInfoNotFound
 	}
-	if err := detectPageError(body); err != nil {
-		return nil, err
+	if lastErr == nil {
+		lastErr = fmt.Errorf("%s: FlareSolverr did not render SPA content", p.Name())
 	}
-	if isSPAAppShell(body) {
-		return nil, fmt.Errorf("%s: FlareSolverr did not render SPA content", p.Name())
-	}
-	return body, nil
+	return nil, lastErr
 }
 
 func (p *Provider) parseSearchResults(body []byte, keyword string) ([]*model.MovieSearchResult, error) {
@@ -269,16 +302,30 @@ func (p *Provider) parseSearchResults(body []byte, keyword string) ([]*model.Mov
 			return
 		}
 
-		title := firstText(item.Find(".movie-name").First())
+		title := firstText(item.Find(".movie-name > span").First())
+		if title == "" {
+			title = firstText(item.Find(".movie-name").First())
+		}
 		metadata := make([]string, 0)
 		item.Find(".movie-meta span").Each(func(_ int, meta *goquery.Selection) {
 			metadata = append(metadata, cleanText(meta.Text()))
 		})
-		number := javnumber.Find(title)
+		number := extractNumber(title)
 		if number == "" {
-			number = javnumber.Find(strings.Join(metadata, " "))
+			for _, meta := range metadata {
+				if datePattern.MatchString(meta) && strings.TrimSpace(datePattern.ReplaceAllString(meta, "")) == "" {
+					continue
+				}
+				if n := extractNumber(meta); n != "" {
+					number = n
+					break
+				}
+			}
 		}
-		if number != keyword {
+		if number == "" {
+			number = extractNumber(strings.Join(metadata, " "))
+		}
+		if !strings.EqualFold(number, keyword) {
 			return
 		}
 		if _, exists := seen[id]; exists {
@@ -357,7 +404,7 @@ func (p *Provider) parseMovieInfo(body []byte, id, homepage string) (*model.Movi
 		valueText := cleanText(value.Text())
 		switch label {
 		case "品番", "番号", "ID":
-			if number := javnumber.Find(valueText); number != "" {
+			if number := extractNumber(valueText); number != "" {
 				info.Number = number
 			}
 		case "発売日", "配信開始日", "発売開始日":
@@ -384,7 +431,7 @@ func (p *Provider) parseMovieInfo(body []byte, id, homepage string) (*model.Movi
 	})
 
 	if info.Number == "" {
-		info.Number = javnumber.Find(title)
+		info.Number = extractNumber(title)
 	}
 	if info.Number == "" {
 		info.Number = p.NormalizeMovieKeyword(id)
@@ -415,7 +462,7 @@ func (p *Provider) parseMovieInfo(body []byte, id, homepage string) (*model.Movi
 	}
 
 	if info.Title == "" || info.Number == "" {
-		return nil, fmt.Errorf("%s: unrecognized detail response", p.Name())
+		return nil, provider.ErrIncompleteMetadata
 	}
 	if !info.IsValid() {
 		return nil, provider.ErrIncompleteMetadata
@@ -457,13 +504,24 @@ func (p *Provider) isSiteHost(host string) bool {
 func cleanField(_ *goquery.Document, item, value *goquery.Selection) string {
 	if value.Length() > 0 {
 		if link := value.Find("a").First(); link.Length() > 0 {
-			return cleanText(link.Text())
+			return cleanAVValue(link.Text())
 		}
-		return cleanText(value.Text())
+		return cleanAVValue(value.Text())
 	}
 	field := item.Clone()
 	field.Find(".detail-label").Remove()
-	return strings.Trim(cleanText(field.Text()), ":：- ")
+	return cleanAVValue(field.Text())
+}
+
+// cleanAVValue normalizes a field value and drops placeholder dashes used by
+// the source sites (e.g. director: "-") instead of returning them as data.
+func cleanAVValue(raw string) string {
+	value := cleanText(raw)
+	switch value {
+	case "-", "‐", "–", "—", "―", "－", "--":
+		return ""
+	}
+	return strings.Trim(value, ":：")
 }
 
 func splitPath(value string) []string {
@@ -500,9 +558,19 @@ func detectPageError(body []byte) error {
 
 func isSPAAppShell(body []byte) bool {
 	content := strings.ToLower(string(body))
-	return strings.Contains(content, `id="jav-site-index"`) &&
-		!strings.Contains(content, `class="movie-card`) &&
-		!strings.Contains(content, `class="movie-detail`)
+	if !strings.Contains(content, "jav-site-index") &&
+		!strings.Contains(content, "javu-site-index") {
+		return false
+	}
+	// Pages that already contain rendered app content must not be treated as
+	// an empty SPA shell.
+	if strings.Contains(content, "movie-card") ||
+		strings.Contains(content, "detail-item") ||
+		strings.Contains(content, "movie-name") ||
+		strings.Contains(content, "actress-name") {
+		return false
+	}
+	return true
 }
 
 func firstText(selection *goquery.Selection) string {
@@ -517,6 +585,20 @@ func firstAttr(selection *goquery.Selection, names ...string) string {
 		if value, ok := selection.Attr(name); ok && strings.TrimSpace(value) != "" {
 			return strings.TrimSpace(value)
 		}
+	}
+	return ""
+}
+
+// extractNumber extracts a normalized movie number from free-form text. It
+// first uses javnumber and falls back to a local label-number regex so codes
+// such as HEYZO-3993 are supported without modifying the shared package.
+func extractNumber(text string) string {
+	if number := javnumber.Find(text); number != "" {
+		return number
+	}
+	text = javnumber.CleanText(text)
+	if m := regexp.MustCompile(`(?i)\b([a-z][a-z0-9]{1,20})[-_\s]?(\d{2,8})\b`).FindStringSubmatch(text); len(m) == 3 {
+		return strings.ToUpper(m[1]) + "-" + m[2]
 	}
 	return ""
 }

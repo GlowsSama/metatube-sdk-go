@@ -17,6 +17,7 @@ import (
 
 	"github.com/metatube-community/metatube-sdk-go/common/number"
 	"github.com/metatube-community/metatube-sdk-go/common/parser"
+	"github.com/metatube-community/metatube-sdk-go/common/searchutil"
 	"github.com/metatube-community/metatube-sdk-go/model"
 	"github.com/metatube-community/metatube-sdk-go/provider"
 	"github.com/metatube-community/metatube-sdk-go/provider/internal/scraper"
@@ -233,8 +234,14 @@ func (mgs *MGS) SearchMovie(keyword string) (results []*model.MovieSearchResult,
 		})
 	})
 
-	err = c.Visit(fmt.Sprintf(searchURL, url.QueryEscape(keyword)))
-	return
+	if err = c.Visit(fmt.Sprintf(searchURL, url.QueryEscape(keyword))); err != nil {
+		return nil, err
+	}
+	results = searchutil.FilterResults(keyword, results)
+	if len(results) == 0 {
+		return nil, provider.ErrInfoNotFound
+	}
+	return results, nil
 }
 
 func imageSrc(s string, thumb bool) string {

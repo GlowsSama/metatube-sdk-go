@@ -31,7 +31,7 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 	e := newGenreTestEngine(t, "engine-genre-test")
 
 	info := &model.MovieInfo{
-		ID: "1", Number: "ABC-001", Title: "t", Provider: "javdb",
+		ID: "1", Number: "ABC-001", Title: "t", Provider: "heyzo",
 		Homepage: "https://example.com/1", CoverURL: "https://example.com/c.jpg",
 		Genres: pq.StringArray{"3P", "單體作品", "3人以上"},
 	}
@@ -70,7 +70,7 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 	}
 
 	info2 := &model.MovieInfo{
-		ID: "2", Number: "ABC-002", Title: "t2", Provider: "javdb",
+		ID: "2", Number: "ABC-002", Title: "t2", Provider: "heyzo",
 		Homepage: "https://example.com/2", CoverURL: "https://example.com/c2.jpg",
 		Genres: pq.StringArray{"3P", "3人以上"},
 	}
@@ -84,7 +84,7 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 
 	// 统计
 	if err := e.db.Create(&model.MovieInfo{
-		ID: "1", Number: "ABC-001", Title: "t", Provider: "javdb",
+		ID: "1", Number: "ABC-001", Title: "t", Provider: "heyzo",
 		Homepage: "https://example.com/1", CoverURL: "https://example.com/c.jpg",
 		Genres: pq.StringArray{"3P多人"},
 	}).Error; err != nil {
@@ -107,7 +107,7 @@ func TestNormalizeMovieGenresAndDecisions(t *testing.T) {
 		t.Fatalf("delete decision: %v", err)
 	}
 	info3 := &model.MovieInfo{
-		ID: "3", Number: "ABC-003", Title: "t3", Provider: "javdb",
+		ID: "3", Number: "ABC-003", Title: "t3", Provider: "heyzo",
 		Homepage: "https://example.com/3", CoverURL: "https://example.com/c3.jpg",
 		Genres: pq.StringArray{"3人以上"},
 	}
@@ -122,7 +122,7 @@ func TestGenreDecisionAppliesToCachedRows(t *testing.T) {
 
 	// 模拟库里已缓存的一行：投影过的 Genres + 原始 GenresRaw
 	row := &model.MovieInfo{
-		ID: "1", Number: "XYZ-001", Title: "t", Provider: "javdb",
+		ID: "1", Number: "XYZ-001", Title: "t", Provider: "heyzo",
 		Homepage: "https://example.com/1", CoverURL: "https://example.com/c.jpg",
 		Genres:    pq.StringArray{"高颜值", "骑乘"},
 		GenresRaw: pq.StringArray{"美少女", "女上位", "パイパン"},
@@ -138,7 +138,7 @@ func TestGenreDecisionAppliesToCachedRows(t *testing.T) {
 
 	// 从库里读回再投影，决定必须生效（旧的 Genres 是投影过的，不能直接当原始值用）
 	cached := &model.MovieInfo{}
-	if err := e.db.Where("id = ? AND provider = ?", "1", "javdb").First(cached).Error; err != nil {
+	if err := e.db.Where("id = ? AND provider = ?", "1", "heyzo").First(cached).Error; err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	e.normalizeMovieGenres(cached)
@@ -154,7 +154,7 @@ func TestUnmappedListDropsCoveredTerms(t *testing.T) {
 	e := newGenreTestEngine(t, "engine-genre-unmapped-test")
 
 	info := &model.MovieInfo{
-		ID: "1", Number: "U-001", Title: "t", Provider: "javdb",
+		ID: "1", Number: "U-001", Title: "t", Provider: "heyzo",
 		Homepage: "https://example.com/u1", CoverURL: "https://example.com/u1.jpg",
 		Genres: pq.StringArray{"3人以上"},
 	}
@@ -189,7 +189,7 @@ func TestUnmappedListDropsCoveredTerms(t *testing.T) {
 func TestGenreStatsHandlesNullGenres(t *testing.T) {
 	e := newGenreTestEngine(t, "engine-genre-null-test")
 	if err := e.db.Exec("INSERT INTO movie_metadata (id, number, title, provider, homepage, cover_url) VALUES (?, ?, ?, ?, ?, ?)",
-		"null-1", "NULL-001", "t", "javdb", "https://example.com/n", "https://example.com/n.jpg").Error; err != nil {
+		"null-1", "NULL-001", "t", "heyzo", "https://example.com/n", "https://example.com/n.jpg").Error; err != nil {
 		t.Fatalf("seed null genres row: %v", err)
 	}
 	if _, err := e.GenreStats(); err != nil {

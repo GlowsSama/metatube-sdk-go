@@ -15,6 +15,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/metatube-community/metatube-sdk-go/collection/sets"
+	"github.com/metatube-community/metatube-sdk-go/common/number"
 	"github.com/metatube-community/metatube-sdk-go/common/parser"
 	"github.com/metatube-community/metatube-sdk-go/model"
 	"github.com/metatube-community/metatube-sdk-go/provider"
@@ -72,11 +73,19 @@ func (tht *TokyoHot) GetMovieInfoByID(id string) (info *model.MovieInfo, err err
 }
 
 func (tht *TokyoHot) ParseMovieIDFromURL(rawURL string) (string, error) {
-	homepage, err := url.Parse(rawURL)
+	homepage, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return "", err
 	}
-	return tht.NormalizeMovieID(path.Base(homepage.Path)), nil
+	trimmed := strings.Trim(homepage.Path, "/")
+	if trimmed == "" || trimmed == "product" || !strings.HasPrefix(trimmed, "product/") {
+		return "", provider.ErrInvalidURL
+	}
+	id := tht.NormalizeMovieID(path.Base(trimmed))
+	if id == "" || id == "product" {
+		return "", provider.ErrInvalidURL
+	}
+	return id, nil
 }
 
 func (tht *TokyoHot) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo, err error) {
@@ -224,9 +233,16 @@ func (tht *TokyoHot) SearchMovie(keyword string) (results []*model.MovieSearchRe
 	c := tht.ClonedCollector()
 
 	c.OnXML(`//*[@id="main"]/ul/li`, func(e *colly.XMLElement) {
-		img := e.Request.AbsoluteURL(e.ChildAttr(`.//a/img`, "src"))
+		title := strings.TrimSpace(e.ChildText(`.//div[@class="title"]`))
+		if title == "" {
+			return
+		}
 		homepage := e.Request.AbsoluteURL(e.ChildAttr(`.//a`, "href"))
-		id, _ := tht.ParseMovieIDFromURL(homepage)
+		id, parseErr := tht.ParseMovieIDFromURL(homepage)
+		if parseErr != nil || id == "" {
+			return
+		}
+		img := e.Request.AbsoluteURL(e.ChildAttr(`.//a/img`, "src"))
 
 		// id is not always the number.
 		var number string
@@ -245,15 +261,18 @@ func (tht *TokyoHot) SearchMovie(keyword string) (results []*model.MovieSearchRe
 				number = id
 			}
 		}
-		results = append(results, &model.MovieSearchResult{
+		result := &model.MovieSearchResult{
 			ID:       id,
 			Number:   number,
-			Title:    e.ChildText(`.//div[@class="title"]`),
+			Title:    title,
 			ThumbURL: img,
 			CoverURL: img,
 			Provider: tht.Name(),
 			Homepage: homepage,
-		})
+		}
+		if result.IsValid() {
+			results = append(results, result)
+		}
 	})
 
 	err = c.Visit(fmt.Sprintf(searchURL, url.QueryEscape(keyword)))
@@ -281,6 +300,14 @@ func (tht *TokyoHot) SearchMovie(keyword string) (results []*model.MovieSearchRe
 		if info, infoErr := tht.GetMovieInfoByID(normalized); infoErr == nil && info.IsValid() {
 			return []*model.MovieSearchResult{info.ToSearchResult()}, nil
 		}
+		// Identifier-like queries (codes/IDs) must not fall back to arbitrary
+		// site search hits such as filter chips or "no result" entries.
+		if number.IsIdentifierLike(normalized) {
+			return nil, provider.ErrInfoNotFound
+		}
+	}
+	if len(results) == 0 {
+		return nil, provider.ErrInfoNotFound
 	}
 	return results, nil
 }

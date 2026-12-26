@@ -12,7 +12,9 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/metatube-community/metatube-sdk-go/common/parser"
+	"github.com/metatube-community/metatube-sdk-go/common/searchutil"
 	"github.com/metatube-community/metatube-sdk-go/model"
+	"github.com/metatube-community/metatube-sdk-go/provider"
 	"github.com/metatube-community/metatube-sdk-go/provider/internal/scraper"
 )
 
@@ -159,6 +161,10 @@ func (core *Core) SearchMovie(keyword string) (results []*model.MovieSearchResul
 
 		homepage := e.Request.AbsoluteURL(e.ChildAttr(`.//a`, "href"))
 		id, _ := core.ParseMovieIDFromURL(homepage)
+		release := ""
+		if fields := strings.Fields(e.ChildText(`.//div[contains(text(), "発売開始")]`)); len(fields) > 0 {
+			release = fields[0]
+		}
 		results = append(results, &model.MovieSearchResult{
 			ID:          id,
 			Number:      parser.ParseIDToNumber(id),
@@ -166,10 +172,16 @@ func (core *Core) SearchMovie(keyword string) (results []*model.MovieSearchResul
 			Provider:    core.Name(),
 			Homepage:    homepage,
 			CoverURL:    cover,
-			ReleaseDate: parser.ParseDate(strings.Fields(e.ChildText(`.//div[contains(text(), "発売開始")]`))[0]),
+			ReleaseDate: parser.ParseDate(release),
 		})
 	})
 
-	err = c.Visit(fmt.Sprintf(core.SearchURL, url.QueryEscape(keyword)))
-	return
+	if err = c.Visit(fmt.Sprintf(core.SearchURL, url.QueryEscape(keyword))); err != nil {
+		return nil, err
+	}
+	results = searchutil.FilterResults(keyword, results)
+	if len(results) == 0 {
+		return nil, provider.ErrInfoNotFound
+	}
+	return results, nil
 }

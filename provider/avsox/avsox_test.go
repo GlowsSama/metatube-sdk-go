@@ -58,10 +58,10 @@ func avsoxDetailPage() string {
 func TestAVSOX_ParseMovieIDFromURL(t *testing.T) {
 	av := New()
 	for input, want := range map[string]string{
-		"https://avsox.click/ja/movies/kjaobvw":       "kjaobvw",
-		"https://www.avsox.click/ja/movies/kjaobvw":   "kjaobvw",
-		"https://avsox.click/ja/search/HEYZO-3993":    "HEYZO-3993",
-		"https://avsox.click/ja/search/heyzo3993?p=1": "HEYZO-3993",
+		"https://avsox.shop/ja/movies/kjaobvw":       "kjaobvw",
+		"https://www.avsox.shop/ja/movies/kjaobvw":   "kjaobvw",
+		"https://avsox.shop/ja/search/HEYZO-3993":    "HEYZO-3993",
+		"https://avsox.shop/ja/search/heyzo3993?p=1": "HEYZO-3993",
 	} {
 		id, err := av.ParseMovieIDFromURL(input)
 		require.NoError(t, err)

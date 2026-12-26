@@ -18,14 +18,6 @@ type domainsConfig struct {
 	PrimaryDomains map[string]string   `json:"primary_domains,omitempty"`
 }
 
-type javDBSessionConfig struct {
-	Username      string `json:"username"`
-	Password      string `json:"password"`
-	Cookie        string `json:"cookie"`
-	Authorization string `json:"authorization"`
-	APIURL        string `json:"api_url"`
-}
-
 func setFlareSolverr(app *engine.Engine) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		config := &flareSolverrConfig{}
@@ -103,23 +95,5 @@ func setDomains(app *engine.Engine) gin.HandlerFunc {
 				"primary_domains": normalizedPrimary,
 			},
 		})
-	}
-}
-
-func setJavDBSession(app *engine.Engine) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		config := &javDBSessionConfig{}
-		if err := c.ShouldBindJSON(config); err != nil {
-			abortWithStatusMessage(c, http.StatusBadRequest, err)
-			return
-		}
-
-		status, err := app.SetJavDBSessionWithAPI(config.Username, config.Password, config.Cookie,
-			config.Authorization, config.APIURL)
-		if err != nil {
-			abortWithStatusMessage(c, http.StatusBadRequest, err)
-			return
-		}
-		c.JSON(http.StatusOK, &responseMessage{Data: status})
 	}
 }

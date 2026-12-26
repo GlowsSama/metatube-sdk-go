@@ -8,7 +8,7 @@ import (
 const (
 	Name     = "AVSOX"
 	Priority = 1000 - 17
-	baseURL  = "https://avsox.click/"
+	baseURL  = "https://avsox.shop/"
 )
 
 type AVSOX struct {

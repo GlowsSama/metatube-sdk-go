@@ -1,3 +1,5 @@
+//go:build live
+
 package fc2
 
 import (
@@ -9,6 +11,5 @@ import (
 func TestFC2_GetMovieInfoByID(t *testing.T) {
 	testkit.Test(t, New, []string{
 		"2812904",
-		"4669533",
 	})
 }

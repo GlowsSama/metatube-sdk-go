@@ -1,6 +1,9 @@
 package model
 
 import (
+	"encoding/json"
+	"time"
+
 	"github.com/lib/pq"
 	"gorm.io/datatypes"
 )
@@ -22,6 +25,31 @@ type MovieSearchResult struct {
 	Score       float64        `json:"score"`
 	Actors      pq.StringArray `json:"actors,omitempty"`
 	ReleaseDate datatypes.Date `json:"release_date"`
+}
+
+// MarshalJSON emits a JSON null for a zero release date instead of the
+// "0001-01-01T00:00:00Z" placeholder. Non-zero dates keep datatypes.Date's
+// original RFC3339 representation.
+func (m MovieSearchResult) MarshalJSON() ([]byte, error) {
+	type alias MovieSearchResult
+	return json.Marshal(struct {
+		*alias
+		ReleaseDate nullableDate `json:"release_date"`
+	}{
+		alias:       (*alias)(&m),
+		ReleaseDate: nullableDate(m.ReleaseDate),
+	})
+}
+
+// nullableDate serializes a zero datatypes.Date as JSON null.
+type nullableDate datatypes.Date
+
+func (d nullableDate) MarshalJSON() ([]byte, error) {
+	date := datatypes.Date(d)
+	if time.Time(date).IsZero() {
+		return []byte("null"), nil
+	}
+	return date.MarshalJSON()
 }
 
 func (m *MovieSearchResult) IsValid() bool {
@@ -101,6 +129,19 @@ type MovieInfo struct {
 	ReleaseDate datatypes.Date `json:"release_date"`
 
 	TimeTracker `json:"-"`
+}
+
+// MarshalJSON emits a JSON null for a zero release date (see
+// MovieSearchResult.MarshalJSON).
+func (m MovieInfo) MarshalJSON() ([]byte, error) {
+	type alias MovieInfo
+	return json.Marshal(struct {
+		*alias
+		ReleaseDate nullableDate `json:"release_date"`
+	}{
+		alias:       (*alias)(&m),
+		ReleaseDate: nullableDate(m.ReleaseDate),
+	})
 }
 
 func (*MovieInfo) TableName() string {

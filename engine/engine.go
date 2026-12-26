@@ -125,14 +125,42 @@ func (e *Engine) GetMovieProviderByURL(rawURL string) (mt.MovieProvider, error) 
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range e.movieHostProviders.GetOrDefault(u.Hostname(), nil) {
-		if strings.HasPrefix(u.Path, p.URL().Path) {
-			return p, nil
+	host := u.Hostname()
+	trimmedHost := strings.TrimPrefix(host, "www.")
+	hosts := make([]string, 0, 3)
+	for _, h := range []string{host, trimmedHost, "www." + trimmedHost} {
+		if h == "" || trimmedHost == "" {
+			continue
+		}
+		seen := false
+		for _, existing := range hosts {
+			if existing == h {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			hosts = append(hosts, h)
+		}
+	}
+	for _, h := range hosts {
+		for _, p := range e.movieHostProviders.GetOrDefault(h, nil) {
+			if strings.HasPrefix(u.Path, p.URL().Path) {
+				return p, nil
+			}
 		}
 	}
 	for _, p := range e.movieProviders.Iterator() {
 		if matcher, ok := p.(mt.URLMatcher); ok && matcher.MatchesURL(u) {
 			return p, nil
+		}
+	}
+	// Host-only fallback when a host belongs to a single provider (e.g. localized /ja/ path
+	// prefixes or query-parameter URLs whose path differs from the provider base path).
+	for _, h := range hosts {
+		candidates := e.movieHostProviders.GetOrDefault(h, nil)
+		if len(candidates) == 1 {
+			return candidates[0], nil
 		}
 	}
 	return nil, mt.ErrProviderNotFound
@@ -262,52 +290,6 @@ func (e *Engine) SetProviderDomainConfig(
 func (e *Engine) SetProviderPrimaryDomain(name, domain string) (string, error) {
 	normalized, _, err := e.SetProviderDomainConfig(name, &domain, nil)
 	return normalized, err
-}
-
-// SetJavDBSession applies an App API token or website fallback credentials to
-// the JavDB provider using its built-in App API endpoint.
-// Credentials are never written to the engine log.
-func (e *Engine) SetJavDBSession(username, password, cookie, authorization string) (mt.SessionStatus, error) {
-	return e.SetJavDBSessionWithAPI(username, password, cookie, authorization, "")
-}
-
-// SetJavDBSessionWithAPI applies an App API token or website fallback
-// credentials to the JavDB provider. An empty apiURL uses the built-in
-// endpoint. Credentials are never written to the engine log.
-func (e *Engine) SetJavDBSessionWithAPI(
-	username, password, cookie, authorization, apiURL string,
-) (mt.SessionStatus, error) {
-	provider, err := e.GetMovieProviderByName("JavDB")
-	if err != nil {
-		return mt.SessionStatus{}, err
-	}
-
-	var (
-		status mt.SessionStatus
-		ok     bool
-	)
-	if configurer, supported := provider.(mt.SessionAPIConfigurer); supported {
-		status, err = configurer.ConfigureSessionWithAPI(
-			username, password, cookie, authorization, apiURL)
-		ok = true
-	} else if configurer, supported := provider.(mt.SessionConfigurer); supported {
-		status, err = configurer.ConfigureSession(username, password, cookie, authorization)
-		ok = true
-	}
-	if !ok {
-		return mt.SessionStatus{}, fmt.Errorf("provider %s does not support sessions", provider.Name())
-	}
-
-	if err != nil {
-		return mt.SessionStatus{}, fmt.Errorf("configure %s session: %w", provider.Name(), err)
-	}
-	if status.Configured {
-		e.logger.Printf("Configured %s session: mode=%s authenticated=%t message=%s",
-			provider.Name(), status.Mode, status.Authenticated, status.Message)
-	} else {
-		e.logger.Printf("Cleared %s session", provider.Name())
-	}
-	return status, nil
 }
 
 // Fetch fetches content from url. If the provider

@@ -192,3 +192,53 @@ func TestProviderRejectsForeignURL(t *testing.T) {
 	_, err := av.ParseMovieIDFromURL("https://not-example.test/ja/movies/javlikjz7a")
 	assert.ErrorIs(t, err, provider.ErrInvalidURL)
 }
+
+func TestIsSPAAppShell(t *testing.T) {
+	assert.True(t, isSPAAppShell([]byte(`<html><body><div id="jav-site-index"></div></body></html>`)))
+	assert.True(t, isSPAAppShell([]byte(`<html><body><div id="javu-site-index"></div></body></html>`)))
+	assert.False(t, isSPAAppShell([]byte(`<html><body><div id="jav-site-index"></div><a class="movie-card">x</a></body></html>`)))
+	assert.False(t, isSPAAppShell([]byte(`<html><body><div id="jav-site-index"></div><div class="detail-item">x</div></body></html>`)))
+	assert.False(t, isSPAAppShell([]byte(`<html><body><a class="movie-card shadow-2">x</a></body></html>`)))
+}
+
+func TestRealSearchCardDOMWithIconSpan(t *testing.T) {
+	body := []byte(`<!doctype html><html><body>
+<a href="/ja/movies/kjaobvw" class="movie-card shadow-2">
+<img src="https://file.netcdn.space/thumb.jpg" alt="癒し系" class="poster">
+<div class="movie-info">
+<div class="movie-name"><span>癒し系保育士 さゆりちゃん</span><i class="q-icon"><span>local_fire_department</span></i></div>
+<div class="movie-meta"><span>HEYZO-3993</span><span>2026-10-22</span></div>
+</div></a>
+</body></html>`)
+	p := New("AVTest", "https://avsox.shop/", testPriority)
+	results, err := p.parseSearchResults(body, "HEYZO-3993")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "kjaobvw", results[0].ID)
+	assert.Equal(t, "HEYZO-3993", results[0].Number)
+	assert.Equal(t, "癒し系保育士 さゆりちゃん", results[0].Title)
+	assert.Equal(t, "2026-10-22", time.Time(results[0].ReleaseDate).Format("2006-01-02"))
+	assert.Equal(t, "https://avsox.shop/ja/movies/kjaobvw", results[0].Homepage)
+}
+
+func TestExtractNumberFallbackHEYZO(t *testing.T) {
+	assert.Equal(t, "HEYZO-3993", extractNumber("HEYZO-3993"))
+	assert.Equal(t, "HEYZO-3993", extractNumber("heyzo3993"))
+	assert.Equal(t, "IPZ-950", extractNumber("IPZ-950 2026-10-22"))
+}
+
+func TestProviderNotFoundMapsToInfoNotFound(t *testing.T) {
+	av := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	_, err := av.GetMovieInfoByID("zzzzzzz")
+	assert.ErrorIs(t, err, provider.ErrInfoNotFound)
+}
+
+func TestCleanFieldDropsPlaceholderDash(t *testing.T) {
+	assert.Equal(t, "", cleanAVValue("-"))
+	assert.Equal(t, "", cleanAVValue(" - "))
+	assert.Equal(t, "", cleanAVValue("‐"))
+	assert.Equal(t, "Director", cleanAVValue(" Director "))
+	assert.Equal(t, "GLORY QUEST", cleanAVValue("GLORY QUEST"))
+}

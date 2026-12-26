@@ -2,12 +2,16 @@ package javlibrary
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
@@ -19,6 +23,7 @@ import (
 	"github.com/metatube-community/metatube-sdk-go/common/parser"
 	"github.com/metatube-community/metatube-sdk-go/model"
 	"github.com/metatube-community/metatube-sdk-go/provider"
+	"github.com/metatube-community/metatube-sdk-go/provider/internal/flaresolverr"
 	"github.com/metatube-community/metatube-sdk-go/provider/internal/scraper"
 )
 
@@ -34,6 +39,14 @@ var (
 	errAntiBotChallenge = errors.New("JavLibrary returned an anti-bot challenge")
 )
 
+const pageCacheTTL = 15 * time.Minute
+
+type cachedPage struct {
+	body      []byte
+	finalURL  string
+	expiresAt time.Time
+}
+
 const (
 	Name     = "JavLibrary"
 	Priority = 1000 - 12
@@ -43,6 +56,12 @@ const (
 type JavLibrary struct {
 	*fetch.Fetcher
 	*scraper.Scraper
+
+	flareMu     sync.RWMutex
+	flareClient *flaresolverr.Client
+
+	cacheMu sync.RWMutex
+	cache   map[string]cachedPage
 }
 
 func New() *JavLibrary {
@@ -53,7 +72,29 @@ func New() *JavLibrary {
 				"Referer":         baseURL,
 				"Accept-Language": "ja-JP,ja;q=0.9",
 			})),
+		cache: make(map[string]cachedPage),
 	}
+}
+
+// SetFlareSolverr enables Cloudflare challenge solving for this provider.
+func (jl *JavLibrary) SetFlareSolverr(endpoint string) error {
+	if err := jl.Scraper.SetFlareSolverr(endpoint); err != nil {
+		return err
+	}
+
+	var client *flaresolverr.Client
+	if strings.TrimSpace(endpoint) != "" {
+		var err error
+		client, err = flaresolverr.NewClient(endpoint, 120*time.Second)
+		if err != nil {
+			return err
+		}
+	}
+
+	jl.flareMu.Lock()
+	jl.flareClient = client
+	jl.flareMu.Unlock()
+	return nil
 }
 
 func (jl *JavLibrary) NormalizeMovieID(id string) string {
@@ -87,6 +128,10 @@ func (jl *JavLibrary) ParseMovieIDFromURL(rawURL string) (string, error) {
 		return "", provider.ErrInvalidURL
 	}
 
+	if v := strings.ToLower(strings.TrimSpace(u.Query().Get("v"))); detailIDRe.MatchString(v) {
+		return v, nil
+	}
+
 	switch path.Base(u.Path) {
 	case "vl_searchbyid.php":
 		if id := jl.NormalizeMovieKeyword(u.Query().Get("keyword")); id != "" {
@@ -113,10 +158,17 @@ func (jl *JavLibrary) GetMovieInfoByID(id string) (*model.MovieInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(results) == 0 {
+		var match *model.MovieSearchResult
+		for _, result := range results {
+			if result != nil && jl.NormalizeMovieKeyword(result.Number) == keyword {
+				match = result
+				break
+			}
+		}
+		if match == nil || strings.TrimSpace(match.Homepage) == "" {
 			return nil, provider.ErrInfoNotFound
 		}
-		return jl.getMovieInfoByURL(results[0].Homepage, results[0].ID)
+		return jl.getMovieInfoByURL(match.Homepage, match.ID)
 	}
 
 	detailID := jl.NormalizeMovieID(rawID)
@@ -166,15 +218,57 @@ func (jl *JavLibrary) getMovieInfoByURL(rawURL, id string) (*model.MovieInfo, er
 }
 
 func (jl *JavLibrary) fetchPage(rawURL string) ([]byte, string, error) {
+	rawURL = stripFragment(rawURL)
+	if body, finalURL, ok := jl.getCachedPage(rawURL); ok {
+		return body, finalURL, nil
+	}
+
+	body, finalURL, statusCode, requestErr := jl.directFetch(rawURL)
+	if statusCode == http.StatusNotFound || (len(body) > 0 && detectNotFoundPage(body) != nil) {
+		return nil, "", provider.ErrInfoNotFound
+	}
+
+	needsFallback := requestErr != nil || len(body) == 0 ||
+		detectPageError(body) != nil || !looksLikeJavLibraryPage(body)
+	if needsFallback && jl.hasFlareClient() {
+		body, finalURL, err := jl.fetchWithFlareSolverr(rawURL)
+		if err != nil {
+			return nil, "", err
+		}
+		jl.cachePage(rawURL, body, finalURL)
+		return body, finalURL, nil
+	}
+
+	if len(body) > 0 {
+		if err := detectPageError(body); err != nil {
+			return nil, "", err
+		}
+		if !looksLikeJavLibraryPage(body) {
+			return nil, "", fmt.Errorf("%s: unrecognized page", Name)
+		}
+	}
+	if requestErr != nil {
+		return nil, "", requestErr
+	}
+	if len(body) == 0 {
+		return nil, "", fmt.Errorf("%s: empty response", Name)
+	}
+	jl.cachePage(rawURL, body, finalURL)
+	return body, finalURL, nil
+}
+
+func (jl *JavLibrary) directFetch(rawURL string) ([]byte, string, int, error) {
 	c := jl.ClonedCollector()
 
 	var (
 		body        []byte
 		finalURL    = rawURL
+		statusCode  int
 		responseErr error
 	)
 	c.OnResponse(func(r *colly.Response) {
 		body = append([]byte(nil), r.Body...)
+		statusCode = r.StatusCode
 		if r.Request != nil && r.Request.URL != nil {
 			finalURL = r.Request.URL.String()
 		}
@@ -184,6 +278,7 @@ func (jl *JavLibrary) fetchPage(rawURL string) ([]byte, string, error) {
 			responseErr = fmt.Errorf("%s: request failed: %w", Name, err)
 			return
 		}
+		statusCode = r.StatusCode
 		if len(r.Body) > 0 {
 			body = append([]byte(nil), r.Body...)
 		}
@@ -191,24 +286,103 @@ func (jl *JavLibrary) fetchPage(rawURL string) ([]byte, string, error) {
 	})
 
 	visitErr := c.Visit(rawURL)
-	if len(body) > 0 {
-		if err := detectPageError(body); err != nil {
-			return nil, "", err
-		}
+	if responseErr != nil {
+		return body, finalURL, statusCode, responseErr
 	}
 	if visitErr != nil {
-		if responseErr != nil {
-			return nil, "", responseErr
-		}
-		return nil, "", visitErr
+		return body, finalURL, statusCode, visitErr
 	}
-	if responseErr != nil {
-		return nil, "", responseErr
+	return body, finalURL, statusCode, nil
+}
+
+func (jl *JavLibrary) fetchWithFlareSolverr(rawURL string) ([]byte, string, error) {
+	jl.flareMu.RLock()
+	client := jl.flareClient
+	jl.flareMu.RUnlock()
+	if client == nil {
+		return nil, "", errAntiBotChallenge
 	}
+
+	headers := make(http.Header)
+	headers.Set("Accept-Language", "ja-JP,ja;q=0.9")
+	headers.Set("Referer", jl.URL().String())
+	solution, err := client.Do(context.Background(), http.MethodGet, rawURL, flaresolverr.RequestOptions{
+		Headers:       headers,
+		WaitInSeconds: 3,
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: FlareSolverr fallback failed: %w", Name, err)
+	}
+	if solution == nil {
+		return nil, "", fmt.Errorf("%s: FlareSolverr returned no solution", Name)
+	}
+	if solution.Status == http.StatusNotFound {
+		return nil, "", provider.ErrInfoNotFound
+	}
+	if solution.Status < http.StatusOK || solution.Status >= http.StatusMultipleChoices {
+		return nil, "", fmt.Errorf("%s: FlareSolverr target returned HTTP %d", Name, solution.Status)
+	}
+	body := []byte(solution.Body)
 	if len(body) == 0 {
-		return nil, "", fmt.Errorf("%s: empty response", Name)
+		return nil, "", fmt.Errorf("%s: FlareSolverr returned an empty response", Name)
+	}
+	if err := detectPageError(body); err != nil {
+		return nil, "", err
+	}
+	if detectNotFoundPage(body) != nil {
+		return nil, "", provider.ErrInfoNotFound
+	}
+	if !looksLikeJavLibraryPage(body) {
+		return nil, "", fmt.Errorf("%s: unrecognized page", Name)
+	}
+	finalURL := stripFragment(strings.TrimSpace(solution.URL))
+	if finalURL == "" {
+		finalURL = rawURL
 	}
 	return body, finalURL, nil
+}
+
+func (jl *JavLibrary) hasFlareClient() bool {
+	jl.flareMu.RLock()
+	defer jl.flareMu.RUnlock()
+	return jl.flareClient != nil
+}
+
+func (jl *JavLibrary) getCachedPage(key string) ([]byte, string, bool) {
+	jl.cacheMu.RLock()
+	entry, ok := jl.cache[key]
+	jl.cacheMu.RUnlock()
+	if !ok || time.Now().After(entry.expiresAt) {
+		return nil, "", false
+	}
+	return append([]byte(nil), entry.body...), entry.finalURL, true
+}
+
+func (jl *JavLibrary) cachePage(key string, body []byte, finalURL string) {
+	if len(body) == 0 {
+		return
+	}
+	jl.cacheMu.Lock()
+	if len(jl.cache) > 256 {
+		now := time.Now()
+		for k, v := range jl.cache {
+			if now.After(v.expiresAt) {
+				delete(jl.cache, k)
+			}
+		}
+		for k := range jl.cache {
+			if len(jl.cache) <= 128 {
+				break
+			}
+			delete(jl.cache, k)
+		}
+	}
+	jl.cache[key] = cachedPage{
+		body:      append([]byte(nil), body...),
+		finalURL:  finalURL,
+		expiresAt: time.Now().Add(pageCacheTTL),
+	}
+	jl.cacheMu.Unlock()
 }
 
 func (jl *JavLibrary) parseSearchResults(body []byte, homepage string) ([]*model.MovieSearchResult, error) {
@@ -218,11 +392,17 @@ func (jl *JavLibrary) parseSearchResults(body []byte, homepage string) ([]*model
 	}
 
 	if doc.Find("#video_id").Length() > 0 {
-		id, parseErr := jl.ParseMovieIDFromURL(homepage)
+		detailHomepage := homepage
+		id, parseErr := jl.ParseMovieIDFromURL(detailHomepage)
+		if canonical, canonicalID, ok := jl.canonicalDetail(doc); ok {
+			detailHomepage = canonical
+			id = canonicalID
+			parseErr = nil
+		}
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		info, parseErr := jl.parseMovieInfo(body, id, homepage)
+		info, parseErr := jl.parseMovieInfo(body, id, detailHomepage)
 		if parseErr != nil {
 			return nil, parseErr
 		}
@@ -274,6 +454,12 @@ func (jl *JavLibrary) parseSearchResults(body []byte, homepage string) ([]*model
 }
 
 func (jl *JavLibrary) parseMovieInfo(body []byte, id, homepage string) (*model.MovieInfo, error) {
+	if err := detectPageError(body); err != nil {
+		return nil, err
+	}
+	if detectNotFoundPage(body) != nil {
+		return nil, provider.ErrInfoNotFound
+	}
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("%s: parse detail response: %w", Name, err)
@@ -313,13 +499,42 @@ func (jl *JavLibrary) parseMovieInfo(body []byte, id, homepage string) (*model.M
 		info.Score = parser.ParseScore(match)
 	}
 
+	// JavLibrary detail pages do not provide a synopsis; leave Summary empty
+	// instead of scraping comments or recommendations.
 	if info.Number == "" || info.Title == "" {
+		if doc.Find("#video_id, #video_title").Length() == 0 {
+			return nil, provider.ErrInfoNotFound
+		}
 		return nil, fmt.Errorf("%s: unrecognized detail response", Name)
 	}
 	if !info.IsValid() {
 		return nil, provider.ErrIncompleteMetadata
 	}
 	return info, nil
+}
+
+func (jl *JavLibrary) canonicalDetail(doc *goquery.Document) (string, string, bool) {
+	selectors := []string{`link[rel="canonical"]`, `meta[property="og:url"]`}
+	for _, selector := range selectors {
+		node := doc.Find(selector).First()
+		if node.Length() == 0 {
+			continue
+		}
+		rawURL := firstAttr(node, "href", "content")
+		if rawURL == "" {
+			continue
+		}
+		detailURL := jl.absoluteURL(rawURL)
+		if detailURL == "" {
+			continue
+		}
+		id, err := jl.ParseMovieIDFromURL(detailURL)
+		if err != nil || !detailIDRe.MatchString(id) || numberIDRe.MatchString(id) {
+			continue
+		}
+		return detailURL, id, true
+	}
+	return "", "", false
 }
 
 func (jl *JavLibrary) filterSearchResults(results []*model.MovieSearchResult, keyword string) []*model.MovieSearchResult {
@@ -441,6 +656,49 @@ func appendUnique(values []string, value string) []string {
 		}
 	}
 	return append(values, value)
+}
+
+func detectNotFoundPage(body []byte) error {
+	lower := strings.ToLower(string(body))
+	for _, marker := range []string{
+		"<title>404",
+		"404 not found",
+		"page not found",
+		"ページが見つかりません",
+		"お探しのページ",
+		"指定されたページは存在しません",
+	} {
+		if strings.Contains(lower, marker) {
+			return provider.ErrInfoNotFound
+		}
+	}
+	return nil
+}
+
+func looksLikeJavLibraryPage(body []byte) bool {
+	lower := strings.ToLower(string(body))
+	for _, marker := range []string{
+		`id="video_id"`,
+		`id="video_title"`,
+		`class="video"`,
+		"vl_searchbyid",
+		"ご指定の検索条件に合う項目がありませんでした",
+		"javlibrary",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripFragment(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Fragment == "" {
+		return rawURL
+	}
+	u.Fragment = ""
+	return u.String()
 }
 
 func init() {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/lib/pq"
 	"gorm.io/gorm/clause"
@@ -14,6 +15,7 @@ import (
 	"github.com/metatube-community/metatube-sdk-go/collection/slices"
 	"github.com/metatube-community/metatube-sdk-go/common/comparer"
 	"github.com/metatube-community/metatube-sdk-go/common/number"
+	"github.com/metatube-community/metatube-sdk-go/common/searchutil"
 	"github.com/metatube-community/metatube-sdk-go/engine/providerid"
 	"github.com/metatube-community/metatube-sdk-go/genre"
 	"github.com/metatube-community/metatube-sdk-go/model"
@@ -50,6 +52,7 @@ func (e *Engine) searchMovieFromDB(keyword string, provider mt.MovieProvider, al
 func (e *Engine) searchMovie(keyword string, provider mt.MovieProvider, fallback bool) (results []*model.MovieSearchResult, err error) {
 	// Regular keyword searching.
 	if searcher, ok := provider.(mt.MovieSearcher); ok {
+		rawKeyword := keyword
 		if keyword = searcher.NormalizeMovieKeyword(keyword); keyword == "" {
 			return nil, mt.ErrInvalidKeyword
 		}
@@ -64,11 +67,20 @@ func (e *Engine) searchMovie(keyword string, provider mt.MovieProvider, fallback
 					msr := sets.NewOrderedSetWithHash(func(v *model.MovieSearchResult) string { return v.Provider + v.ID })
 					msr.Add(results...)
 					msr.Add(innerResults...)
-					results = msr.AsSlice()
+					results = dedupSingleNumberProviderResults(provider.Name(), msr.AsSlice())
 				}
 			}()
 		}
-		return searcher.SearchMovie(keyword)
+		results, err = searcher.SearchMovie(keyword)
+		if err != nil {
+			return nil, err
+		}
+		results = filterMovieSearchResults(rawKeyword, results)
+		results = dedupSingleNumberProviderResults(provider.Name(), results)
+		if len(results) == 0 {
+			return nil, mt.ErrInfoNotFound
+		}
+		return results, nil
 	}
 	// Fallback to movie info querying.
 	info, err := e.getMovieInfoByProviderID(provider, keyword, true)
@@ -78,7 +90,53 @@ func (e *Engine) searchMovie(keyword string, provider mt.MovieProvider, fallback
 	return []*model.MovieSearchResult{info.ToSearchResult()}, nil
 }
 
+// filterMovieSearchResults drops invalid results and, when the keyword looks
+// like a movie number/ID (e.g. "TEAM-050", "fsdss754", "2812904"), keeps only
+// results whose number or ID matches it. Some sites return recommendation or
+// popular lists for no-match searches; this guard prevents false positives.
+func filterMovieSearchResults(keyword string, results []*model.MovieSearchResult) []*model.MovieSearchResult {
+	return searchutil.FilterResults(keyword, results)
+}
+
+// dedupSingleNumberProviderResults 对 FANZA、JavArchive 这类按番号去重的源，
+// 在实时结果与 fallback DB 缓存合并后再按规范化番号去重一次（保序留第一条），
+// 避免历史缓存的不同 ID 条目在 fallback=true 时又冒出来。
+func dedupSingleNumberProviderResults(providerName string, results []*model.MovieSearchResult) []*model.MovieSearchResult {
+	if providerName != "FANZA" && providerName != "JavArchive" {
+		return results
+	}
+	if len(results) <= 1 {
+		return results
+	}
+	seen := make(map[string]struct{}, len(results))
+	out := make([]*model.MovieSearchResult, 0, len(results))
+	for _, r := range results {
+		if r == nil {
+			continue
+		}
+		key := number.MatchKey(r.Number)
+		if key == "" {
+			key = number.MatchKey(r.ID)
+		}
+		if key != "" {
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func hasControlKeyword(s string) bool {
+	return strings.IndexFunc(s, unicode.IsControl) >= 0
+}
+
 func (e *Engine) SearchMovie(keyword, name string, fallback bool) ([]*model.MovieSearchResult, error) {
+	if hasControlKeyword(keyword) {
+		return nil, mt.ErrInvalidKeyword
+	}
 	if keyword = number.Trim(keyword); keyword == "" {
 		return nil, mt.ErrInvalidKeyword
 	}
@@ -149,6 +207,9 @@ func (e *Engine) searchMovieAll(keyword string) (results []*model.MovieSearchRes
 
 // SearchMovieAll searches the keyword from all providers.
 func (e *Engine) SearchMovieAll(keyword string, fallback bool) (results []*model.MovieSearchResult, err error) {
+	if hasControlKeyword(keyword) {
+		return nil, mt.ErrInvalidKeyword
+	}
 	if keyword = number.Trim(keyword); keyword == "" {
 		return nil, mt.ErrInvalidKeyword
 	}
