@@ -64,6 +64,10 @@ func (tht *TokyoHot) NormalizeMovieID(id string) string {
 }
 
 func (tht *TokyoHot) GetMovieInfoByID(id string) (info *model.MovieInfo, err error) {
+	id = tht.NormalizeMovieID(id)
+	if id == "" {
+		return nil, provider.ErrInvalidID
+	}
 	return tht.GetMovieInfoByURL(fmt.Sprintf(movieURL, id))
 }
 
@@ -209,7 +213,8 @@ func (tht *TokyoHot) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo, er
 }
 
 func (tht *TokyoHot) NormalizeMovieKeyword(keyword string) string {
-	if regexp.MustCompile(`^(?i)[a-z_]*\d+$`).MatchString(keyword) {
+	keyword = strings.TrimSpace(keyword)
+	if regexp.MustCompile(`(?i)^[a-z0-9_-]+$`).MatchString(keyword) {
 		return strings.ToLower(keyword)
 	}
 	return ""
@@ -252,7 +257,32 @@ func (tht *TokyoHot) SearchMovie(keyword string) (results []*model.MovieSearchRe
 	})
 
 	err = c.Visit(fmt.Sprintf(searchURL, url.QueryEscape(keyword)))
-	return
+	if err != nil {
+		return nil, err
+	}
+
+	normalized := tht.NormalizeMovieKeyword(keyword)
+	if normalized != "" {
+		exact := make([]*model.MovieSearchResult, 0, len(results))
+		for _, result := range results {
+			if result == nil {
+				continue
+			}
+			if strings.EqualFold(result.ID, normalized) || strings.EqualFold(result.Number, normalized) {
+				exact = append(exact, result)
+			}
+		}
+		if len(exact) > 0 {
+			return exact, nil
+		}
+		// Site search is keyword-based and may return unrelated entries for a
+		// numeric product ID (e.g. 5656) or miss an exact number; resolve the
+		// product page directly as a fallback.
+		if info, infoErr := tht.GetMovieInfoByID(normalized); infoErr == nil && info.IsValid() {
+			return []*model.MovieSearchResult{info.ToSearchResult()}, nil
+		}
+	}
+	return results, nil
 }
 
 func init() {

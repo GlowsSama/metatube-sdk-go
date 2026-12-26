@@ -107,6 +107,9 @@ func (gcu *Getchu) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo, err 
 				(*[]string)(&info.Genres))
 		case "作品内容":
 			info.Summary = strings.TrimSpace(e.ChildText(`.//td[2]`))
+			if ss := regexp.MustCompile(`【収録時間】\s*(\d+:\d+)`).FindStringSubmatch(info.Summary); len(ss) == 2 {
+				info.Runtime = parser.ParseRuntime(ss[1])
+			}
 		}
 	})
 

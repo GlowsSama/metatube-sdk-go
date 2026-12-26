@@ -46,6 +46,8 @@ type KIN8 struct {
 
 func New() *KIN8 {
 	return &KIN8{scraper.NewScraper(Name, baseURL, Priority, language.Japanese,
+		scraper.WithAllowURLRevisit(),
+		scraper.WithIgnoreRobotsTxt(),
 		scraper.WithUserAgent(browserUA),
 		// Cloudflare returns 404 (masquerading as "not found") for requests missing Sec-Fetch-* headers,
 		// so we must send browser navigation headers to fetch the real page.

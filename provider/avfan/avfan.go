@@ -14,7 +14,6 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/metatube-community/metatube-sdk-go/common/fetch"
-	"github.com/metatube-community/metatube-sdk-go/common/number"
 	"github.com/metatube-community/metatube-sdk-go/common/parser"
 	"github.com/metatube-community/metatube-sdk-go/model"
 	"github.com/metatube-community/metatube-sdk-go/provider"
@@ -76,6 +75,15 @@ func New() *AVFan {
 
 func (a *AVFan) NormalizeMovieID(id string) string {
 	raw := cleanText(id)
+	if raw == "" {
+		return ""
+	}
+	// AVFan detail IDs are base62 slugs (e.g. r4FZwLv1, Qwi6pnJr). A slug that
+	// happens to end in digits can look like LABEL-123 to javnumber.Normalize
+	// (r4FZwLv1 -> R4FZWLV-1), so detect mixed-case slugs before number parsing.
+	if slugRe.MatchString(raw) && looksLikeSlug(raw) {
+		return raw
+	}
 	if normalized := javnumber.Normalize(raw); normalized != "" {
 		return normalized
 	}
@@ -85,8 +93,25 @@ func (a *AVFan) NormalizeMovieID(id string) string {
 	return ""
 }
 
+func looksLikeSlug(raw string) bool {
+	var hasLower, hasUpper bool
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z':
+			hasLower = true
+		case r >= 'A' && r <= 'Z':
+			hasUpper = true
+		}
+	}
+	return hasLower && hasUpper
+}
+
 func (a *AVFan) NormalizeMovieKeyword(keyword string) string {
-	return canonicalSearchNumber(javnumber.Normalize(number.Trim(cleanText(keyword))))
+	raw := cleanText(keyword)
+	if normalized := javnumber.Normalize(raw); normalized != "" {
+		return normalized
+	}
+	return ""
 }
 
 func (a *AVFan) ParseMovieIDFromURL(rawURL string) (string, error) {
@@ -224,7 +249,9 @@ func (a *AVFan) parseSearchResults(body []byte, keyword string) ([]*model.MovieS
 			return
 		}
 		number := javnumber.Normalize(codeNode.Text())
-		if number == "" || !strings.EqualFold(canonicalSearchNumber(number), keyword) {
+		if number == "" ||
+			(!strings.EqualFold(number, keyword) &&
+				!strings.EqualFold(canonicalSearchNumber(number), canonicalSearchNumber(keyword))) {
 			return
 		}
 

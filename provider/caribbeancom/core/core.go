@@ -134,13 +134,31 @@ func (core *Core) GetMovieInfoByURL(rawURL string) (info *model.MovieInfo, err e
 		info.Summary = strings.TrimSpace(e.Text)
 	})
 
+	// Summary (CaribbeancomPR layout: h1 + p inside .movie-info .section)
+	c.OnXML(`//div[contains(@class,"movie-info")]/div[contains(@class,"section")]/p[1]`, func(e *colly.XMLElement) {
+		if summary := strings.TrimSpace(e.Text); summary != "" {
+			info.Summary = summary
+		}
+	})
+
+	// Summary (fallback: meta description, before generic page paragraphs)
+	c.OnXML(`//meta[@name="description"]`, func(e *colly.XMLElement) {
+		if info.Summary == "" {
+			if summary := strings.TrimSpace(e.Attr("content")); summary != "" {
+				info.Summary = summary
+			}
+		}
+	})
+
 	// Title+Summary (Fallback)
 	c.OnXML(`//div[@id="moviepages"]`, func(e *colly.XMLElement) {
 		if info.Title == "" {
 			info.Title = strings.TrimSpace(e.ChildText(`.//h1[1]`))
 		}
 		if info.Summary == "" {
-			info.Summary = strings.TrimSpace(e.ChildText(`.//p[1]`))
+			if summary := strings.TrimSpace(e.ChildText(`.//p[1]`)); !strings.Contains(summary, "レンタルとは") {
+				info.Summary = summary
+			}
 		}
 	})
 
