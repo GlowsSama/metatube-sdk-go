@@ -48,8 +48,9 @@ const (
 )
 
 var (
-	// Detail URLs are https://freejavbt.com/<NUMBER>, e.g. /ABP-177 or /FC2-2812904.
-	detailPathRe = regexp.MustCompile(`(?i)^/([a-z0-9]+(?:[-_][a-z0-9]+)*?)(?:\.html)?/?$`)
+	// Detail URLs are https://freejavbt.com/<NUMBER> (e.g. /ABP-177 or
+	// /FC2-2812904); localized pages may carry a language prefix such as /ja/ABP-177.
+	detailPathRe = regexp.MustCompile(`(?i)^/(?:(?:ja|en|zh|zh_tw|zh_cn|ko|de|es|fr|ru)/)?([a-z0-9]+(?:[-_][a-z0-9]+)*?)(?:\.html)?/?$`)
 	// Code token inside titles and card headings: ABP-177, FC2-2812904, IPX001, etc.
 	codeTokenRe  = regexp.MustCompile(`(?i)\b([a-z]{1,6}[-_ ]?\d{2,}(?:[-_ ]?\d+)?|fc2[-_ ]?(?:ppv[-_ ]?)?\d{4,})\b`)
 	dateRe       = regexp.MustCompile(`\d{4}-\d{1,2}-\d{1,2}`)
@@ -76,7 +77,7 @@ type FreeJavBT struct {
 
 func New() *FreeJavBT {
 	return &FreeJavBT{
-		Scraper: scraper.NewDefaultScraper(Name, baseURL+"/", Priority, language.TraditionalChinese),
+		Scraper: scraper.NewDefaultScraper(Name, baseURL+"/", Priority, language.Japanese),
 		cache:   make(map[string]cacheEntry),
 	}
 }
@@ -284,7 +285,7 @@ func (p *FreeJavBT) fetch(ctx context.Context, target string) ([]byte, int, erro
 
 	// Stateless FlareSolverr request.get fallback, never opening a session.
 	headers := make(http.Header)
-	headers.Set("Accept-Language", "zh-TW,zh;q=0.9,ja;q=0.8")
+	headers.Set("Accept-Language", "ja-JP,ja;q=0.9")
 	sol, serr := p.flareClient.Do(ctx, http.MethodGet, target, flaresolverr.RequestOptions{
 		Headers:       headers,
 		WaitInSeconds: 2,
@@ -324,7 +325,7 @@ func (p *FreeJavBT) fetchDirect(ctx context.Context, target string) ([]byte, int
 	}
 	req.Header.Set("User-Agent", chromeUA)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "zh-TW,zh;q=0.9,ja;q=0.8")
+	req.Header.Set("Accept-Language", "ja-JP,ja;q=0.9")
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -547,11 +548,13 @@ func parseDetail(body []byte, id, rawURL string) (*model.MovieInfo, error) {
 	// Prefer the specific og:title over the site-wide fallback "JAV目錄大全".
 	ogTitle := cleanText(doc.Find(`meta[property="og:title"]`).First().AttrOr("content", ""))
 	h1 := cleanText(doc.Find("h1.text-white").First().Text())
-	if strings.HasSuffix(h1, "免費AV在線看") {
-		h1 = cleanText(strings.TrimSuffix(h1, "免費AV在線看"))
+	for _, suffix := range []string{"免費AV在線看", "無料で見る"} {
+		if strings.HasSuffix(h1, suffix) {
+			h1 = cleanText(strings.TrimSuffix(h1, suffix))
+		}
 	}
 	title := h1
-	if title == "" || title == "JAV目錄大全" {
+	if title == "" || title == "JAV目錄大全" || title == "JAVメニュー" {
 		title = ogTitle
 	}
 	code := ""
@@ -563,28 +566,28 @@ func parseDetail(body []byte, id, rawURL string) (*model.MovieInfo, error) {
 	doc.Find("div.single-video-info div.single-video-meta").Each(func(_ int, meta *goquery.Selection) {
 		label := cleanText(meta.Find("span").First().Text())
 		switch {
-		case strings.HasPrefix(label, "番號"):
+		case strings.HasPrefix(label, "番號"), strings.HasPrefix(label, "番号"), strings.HasPrefix(label, "品番"):
 			meta.Find("a.text-danger").Each(func(_ int, a *goquery.Selection) {
 				codePart = cleanText(a.Text())
 			})
 			meta.Find("span").EachWithBreak(func(_ int, s *goquery.Selection) bool {
 				text := cleanText(s.Text())
-				if strings.HasPrefix(text, "番號") {
+				if strings.HasPrefix(text, "番號") || strings.HasPrefix(text, "番号") || strings.HasPrefix(text, "品番") {
 					return true
 				}
 				codePart += text
 				return false
 			})
 			code = canonicalCode(codePart)
-		case strings.HasPrefix(label, "日期"):
+		case strings.HasPrefix(label, "日期"), strings.HasPrefix(label, "発売日"), strings.HasPrefix(label, "販売日"), strings.HasPrefix(label, "公開日"):
 			if dm := dateRe.FindStringSubmatch(meta.Text()); len(dm) == 1 {
 				release = dm[0]
 			}
-		case strings.HasPrefix(label, "類別"):
+		case strings.HasPrefix(label, "類別"), strings.HasPrefix(label, "ジャンル"):
 			meta.Find("a.btn").Each(func(_ int, a *goquery.Selection) {
 				genres = appendUnique(genres, cleanText(a.Text()))
 			})
-		case strings.HasPrefix(label, "女優"):
+		case strings.HasPrefix(label, "女優"), strings.HasPrefix(label, "出演"):
 			meta.Find("a.actress").Each(func(_ int, a *goquery.Selection) {
 				actors = appendUnique(actors, cleanText(a.Text()))
 			})
@@ -632,7 +635,7 @@ func parseDetail(body []byte, id, rawURL string) (*model.MovieInfo, error) {
 	if code == "" {
 		code = id
 	}
-	if title == "" || title == "JAV目錄大全" || title == "猜你喜歡" {
+	if title == "" || title == "JAV目錄大全" || title == "JAVメニュー" || title == "猜你喜歡" {
 		return nil, provider.ErrInfoNotFound
 	}
 	// Strip the leading code and the trailing site tag from the h1 title;

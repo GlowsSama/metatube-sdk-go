@@ -215,6 +215,11 @@ func (p *JavArchive) SearchMovie(keyword string) ([]*model.MovieSearchResult, er
 		return nil, provider.ErrInfoNotFound
 	}
 	results = rankAndDedupResults(results)
+	for _, r := range results {
+		if r != nil {
+			r.Title = cleanJavArchiveTitle(r.Title)
+		}
+	}
 	return results, nil
 }
 
@@ -228,6 +233,103 @@ func hasHan(s string) bool {
 }
 
 var cleanSlugRe = regexp.MustCompile(`^\d+-[a-z0-9]+(?:-[a-z0-9]+)*$`)
+
+var (
+	// JavArchive titles frequently prepend/append release tags such as
+	// "[FHD/SD]", "4K FHD", "Reducing Mosaic", "CHINASES SUB" or wrap the code
+	// itself in brackets like "[IPZ-001]". These are stripped so the title
+	// matches the clean titles returned by other providers.
+	titleBracketRe      = regexp.MustCompile(`\[([^\[\]]*)\]|［([^］]*)］|【([^【】]*)】`)
+	titleSingleCodeRe   = regexp.MustCompile(`(?i)^(?:FC2[-_ ]?(?:PPV[-_ ]?)?\d{4,}|[A-Z]{1,6}[-_ ]?\d{2,}(?:[-_ ]?\d+)?)$`)
+	titleNoisePhraseRe  = regexp.MustCompile(`(?i)\b(?:reducing[\s_-]*mosaic|uncensored[\s_-]*leaked|(?:chinases?|chinese)[\s_-]*sub(?:title)?|english[\s_-]*sub(?:title)?|eng[\s_-]*sub|encode[\s_-]*\d+p|fhd\s*[/／]\s*sd|4k\s+fhd|fhd|uhd|4k|8k|2160p|1080p|720p|\d+(?:\.\d+)?\s*kbps|sd|hd)\b`)
+	titleJPNoiseRe      = regexp.MustCompile(`モザイク破壊版?|中文字幕`)
+	titleEmptyBracketRe = regexp.MustCompile(`\[\s*\]|［\s*］|【\s*】|\(\s*\)`)
+	titleBitrateRe      = regexp.MustCompile(`(?i)^\d+(?:\.\d+)?\s*kbps$`)
+	titleNoiseWords     = map[string]struct{}{
+		"reducing": {}, "mosaic": {}, "uncensored": {}, "leaked": {},
+		"chinases": {}, "chinase": {}, "chinese": {}, "english": {}, "eng": {},
+		"sub": {}, "subtitle": {}, "encode720p": {}, "encode1080p": {},
+		"fhd": {}, "sd": {}, "hd": {}, "4k": {}, "8k": {}, "uhd": {},
+		"720p": {}, "1080p": {}, "2160p": {},
+	}
+)
+
+func isNoiseBracketContent(content string) bool {
+	c := strings.TrimSpace(content)
+	if c == "" {
+		return true
+	}
+	if titleJPNoiseRe.MatchString(c) {
+		return true
+	}
+	parts := strings.FieldsFunc(c, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '/', '／', '-', '_', ',', '，', '・', '+', '&', '|', '｜':
+			return true
+		}
+		return false
+	})
+	if len(parts) == 0 {
+		return true
+	}
+	for _, part := range parts {
+		w := strings.ToLower(strings.TrimSpace(part))
+		if w == "" {
+			continue
+		}
+		if titleBitrateRe.MatchString(w) {
+			continue
+		}
+		if _, ok := titleNoiseWords[w]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func cleanJavArchiveTitle(raw string) string {
+	original := cleanText(raw)
+	if original == "" {
+		return original
+	}
+	s := titleBracketRe.ReplaceAllStringFunc(original, func(m string) string {
+		content := strings.TrimFunc(m, func(r rune) bool {
+			switch r {
+			case '[', ']', '［', '］', '【', '】':
+				return true
+			}
+			return false
+		})
+		content = strings.TrimSpace(content)
+		if titleSingleCodeRe.MatchString(content) {
+			return content
+		}
+		if isNoiseBracketContent(content) {
+			return " "
+		}
+		return m
+	})
+	s = titleNoisePhraseRe.ReplaceAllString(s, " ")
+	s = titleJPNoiseRe.ReplaceAllString(s, " ")
+	s = titleEmptyBracketRe.ReplaceAllString(s, " ")
+	s = cleanText(s)
+	// Strip leading code token(s) so the title matches other providers
+	// (plugin prepends the number itself when rendering candidates).
+	for {
+		s = strings.TrimLeft(s, " \t-–—:：|｜・,，")
+		loc := codeTokenRe.FindStringIndex(s)
+		if loc == nil || loc[0] != 0 {
+			break
+		}
+		s = s[loc[1]:]
+	}
+	s = strings.TrimLeft(s, " \t-–—:：|｜・,，")
+	s = cleanText(s)
+	if s == "" {
+		return original
+	}
+	return s
+}
 
 func hasKana(s string) bool {
 	for _, r := range s {
@@ -538,10 +640,11 @@ func parseDetail(body []byte, id, rawURL string) (*model.MovieInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("JavArchive: parse detail: %w", err)
 	}
-	title := cleanText(doc.Find("div.category_news_phai_chinh h1 a").First().Text())
-	if title == "" {
-		title = cleanText(doc.Find("h1").First().Text())
+	rawTitle := cleanText(doc.Find("div.category_news_phai_chinh h1 a").First().Text())
+	if rawTitle == "" {
+		rawTitle = cleanText(doc.Find("h1").First().Text())
 	}
+	title := cleanJavArchiveTitle(rawTitle)
 	cover := imageURL(doc.Find(`img[itemprop="image"]`).First().AttrOr("src", ""))
 	if cover == "" {
 		cover = imageURL(doc.Find("div.Recipepod img").First().AttrOr("src", ""))
@@ -781,7 +884,7 @@ func parseDetail(body []byte, id, rawURL string) (*model.MovieInfo, error) {
 			continue
 		}
 		rl := len([]rune(line))
-		if line == title || rl < 30 || rl > 1500 {
+		if line == title || line == rawTitle || rl < 30 || rl > 1500 {
 			continue
 		}
 		seenSyn[line] = true
@@ -800,8 +903,8 @@ func parseDetail(body []byte, id, rawURL string) (*model.MovieInfo, error) {
 		info.Summary = strings.Join(engSynopsis[:min(2, len(engSynopsis))], "\n")
 	}
 
-	// Authoritative number: leading code token in the title or in the URL slug.
-	codes := extractCodes(title + " " + strings.ReplaceAll(id, "-", " "))
+	// Authoritative number: leading code token in the raw title or in the URL slug.
+	codes := extractCodes(rawTitle + " " + strings.ReplaceAll(id, "-", " "))
 	if len(codes) > 0 {
 		info.Number = codes[0]
 	}

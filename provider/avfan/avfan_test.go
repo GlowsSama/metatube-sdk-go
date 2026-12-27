@@ -99,7 +99,7 @@ func TestAVFan_NormalizeAndParseURL(t *testing.T) {
 func TestAVFan_SearchFiltersVariantsAndDuplicates(t *testing.T) {
 	a := newTestAVFan(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/ja/search", r.URL.Path)
-		assert.Equal(t, "SNOS-347", r.URL.Query().Get("q"))
+		assert.Equal(t, "SNOS-00347", r.URL.Query().Get("q"))
 		assert.Equal(t, "movie", r.URL.Query().Get("st"))
 		fmt.Fprint(w,
 			avfanCard("related01", "IPZZ-950", "IPZZ-950 unrelated",
@@ -148,6 +148,19 @@ func TestAVFan_GetMovieInfoBySlug(t *testing.T) {
 	assert.Equal(t, info.CoverURL, info.ThumbURL)
 	assert.Equal(t, "https://example.com/preview.mp4", info.PreviewVideoURL)
 	assert.Len(t, info.PreviewImages, 2)
+}
+
+func TestAVFan_DuplicateTitleSummaryCleared(t *testing.T) {
+	page := strings.Replace(avfanDetailPage(),
+		`"description":"一行目<br><br>二行目"`,
+		`"description":"新人お天気キャスターと始発電車で遭遇！"`, 1)
+	a := newTestAVFan(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, page)
+	})
+	info, err := a.GetMovieInfoByID("zuO6xU4x")
+	require.NoError(t, err)
+	assert.Equal(t, "新人お天気キャスターと始発電車で遭遇！", info.Title)
+	assert.Empty(t, info.Summary)
 }
 
 func TestAVFan_GetMovieInfoByNumber(t *testing.T) {

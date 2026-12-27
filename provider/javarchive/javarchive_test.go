@@ -33,7 +33,7 @@ func TestParseDetail(t *testing.T) {
 	assert.True(t, info.IsValid())
 	assert.Equal(t, "148084-abp-177", info.ID)
 	assert.Equal(t, "ABP-177", info.Number)
-	assert.Equal(t, "ABP-177 一泊二日、美少女完全予約制。 第二章 ～水希舞の場合～", info.Title)
+	assert.Equal(t, "一泊二日、美少女完全予約制。 第二章 ～水希舞の場合～", info.Title)
 	assert.Equal(t, Name, info.Provider)
 	assert.Equal(t, "https://javarchive.com/148084-abp-177-pn.html", info.Homepage)
 	assert.Equal(t, "https://pics.dmm.co.jp/digital/video/118abp00177/118abp00177ps.jpg", info.CoverURL)
@@ -88,6 +88,33 @@ func TestParseSearchResultsAndFalsePositives(t *testing.T) {
 	assert.True(t, isRelevant("IPX-001", "[FHD] ipx-001 女子校生便所交際", "351855-fhd-ipx-001"))
 	assert.True(t, isRelevant("2812904", "FC2-PPV-2812904 作品", "1182569-FC2-PPV-2812904"))
 	assert.True(t, isRelevant("2812904", "FC2PPV 2812904 作品", "1182569-FC2PPV-2812904"))
+}
+
+func TestCleanJavArchiveTitle(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"[FHD/SD]FAYS-018 美の探求者 現役バレリーナAVデビュー 樹ノ宮 怜衣 樹ノ宮怜衣", "美の探求者 現役バレリーナAVデビュー 樹ノ宮 怜衣 樹ノ宮怜衣"},
+		{"[FHD/SD] FAYS-002 こっち来て…お兄ちゃん", "こっち来て…お兄ちゃん"},
+		{"FHD ipx-001 女子校生便所交際 妃月るい", "女子校生便所交際 妃月るい"},
+		{"[4K]SSIS-999 新人NO.1STYLE 三田真鈴 AVデビュー", "新人NO.1STYLE 三田真鈴 AVデビュー"},
+		{"6000Kbps FHD SSIS-999 新人NO.1STYLE 三田真鈴 AVデビュー", "新人NO.1STYLE 三田真鈴 AVデビュー"},
+		{"4K FHD MIDV-001 グラビアソープ 夢見るぅ", "グラビアソープ 夢見るぅ"},
+		{"Reducing Mosaic FAYS-001 Only One 星海マリン", "Only One 星海マリン"},
+		{"[Reducing Mosaic] IPX-100 ドエロいお姉さん", "ドエロいお姉さん"},
+		{"[4K]Reducing Mosaic SSNI-001 【モザイク破壊版】大乱交解禁！！", "大乱交解禁！！"},
+		{"SSIS-001 Uncensored Leaked 一ヶ月間の禁欲の果てに", "一ヶ月間の禁欲の果てに"},
+		{"CHINASES SUB ABP-177 一泊二日、美少女完全予約制。", "一泊二日、美少女完全予約制。"},
+		{"[ENGLISH SUB]HMN-001 Are You Serious!?", "Are You Serious!?"},
+		{"[ENCODE720P] STARS-001 飛鳥りん 卒業", "飛鳥りん 卒業"},
+		{"[IPZ-001] ハニートラップ 希崎ジェシカ", "ハニートラップ 希崎ジェシカ"},
+		{"[rbd-001] 淫習の近親相姦 義父と嫁 1 本庄瞳", "淫習の近親相姦 義父と嫁 1 本庄瞳"},
+		{"FC2PPV 4978662 【無修正】元アイドルでスレンダーな美熟女", "【無修正】元アイドルでスレンダーな美熟女"},
+		{"STARS-804 本能で絡み合う極上のランジェリー＆オイリー4本番 神木麗", "本能で絡み合う極上のランジェリー＆オイリー4本番 神木麗"},
+	}
+	for _, tc := range cases {
+		if got := cleanJavArchiveTitle(tc.in); got != tc.want {
+			t.Errorf("cleanJavArchiveTitle(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
 }
 
 func TestURLAndIDRoundTrip(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/gocolly/colly/v2"
@@ -319,6 +320,10 @@ func (m *Manko) getAPIMovieInfo(id, homepage string) (*model.MovieInfo, error) {
 	if title == "" {
 		title = number
 	}
+	summary := apiMovieSummary(movie)
+	if isDuplicateSummary(summary, title) {
+		summary = ""
+	}
 	if homepage == "" {
 		homepage = m.detailURL(movieID)
 	}
@@ -339,7 +344,7 @@ func (m *Manko) getAPIMovieInfo(id, homepage string) (*model.MovieInfo, error) {
 		ID:              number,
 		Number:          number,
 		Title:           title,
-		Summary:         apiMovieSummary(movie),
+		Summary:         summary,
 		Provider:        Name,
 		Homepage:        homepage,
 		Actors:          []string{},
@@ -745,6 +750,9 @@ func (m *Manko) parseMovieInfo(body []byte, id, homepage string) (*model.MovieIn
 	}
 	info.ID = info.Number
 	info.Title = javnumber.CleanTitle(info.Title, info.Number)
+	if isDuplicateSummary(info.Summary, info.Title) {
+		info.Summary = ""
+	}
 
 	if info.ID == "" || info.Title == "" || info.Number == "" {
 		return nil, fmt.Errorf("%s: unrecognized detail response", Name)
@@ -900,6 +908,24 @@ func apiMovieTitle(movie mankoAPIMovie, number string) string {
 
 func apiMovieSummary(movie mankoAPIMovie) string {
 	return localizedAPIDescription(movie)
+}
+
+// Manko's description field often repeats the title; never use that as a synopsis.
+func isDuplicateSummary(summary, title string) bool {
+	norm := func(s string) string {
+		var b strings.Builder
+		for _, r := range strings.ToLower(s) {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				b.WriteRune(r)
+			}
+		}
+		return b.String()
+	}
+	s, t := norm(summary), norm(title)
+	if s == "" || t == "" {
+		return false
+	}
+	return s == t || strings.Contains(t, s) || strings.Contains(s, t)
 }
 
 func apiMovieScore(movie mankoAPIMovie) float64 {

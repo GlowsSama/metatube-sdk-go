@@ -98,11 +98,11 @@ func filterMovieSearchResults(keyword string, results []*model.MovieSearchResult
 	return searchutil.FilterResults(keyword, results)
 }
 
-// dedupSingleNumberProviderResults 对 FANZA、JavArchive 这类按番号去重的源，
+// dedupSingleNumberProviderResults 对 FANZA、JavArchive、JAVFREE 这类按番号去重的源，
 // 在实时结果与 fallback DB 缓存合并后再按规范化番号去重一次（保序留第一条），
 // 避免历史缓存的不同 ID 条目在 fallback=true 时又冒出来。
 func dedupSingleNumberProviderResults(providerName string, results []*model.MovieSearchResult) []*model.MovieSearchResult {
-	if providerName != "FANZA" && providerName != "JavArchive" {
+	if providerName != "FANZA" && providerName != "JavArchive" && providerName != "JAVFREE" {
 		return results
 	}
 	if len(results) <= 1 {

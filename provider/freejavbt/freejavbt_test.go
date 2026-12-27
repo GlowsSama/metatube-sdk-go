@@ -55,6 +55,28 @@ func TestParseDetail(t *testing.T) {
 	assert.Empty(t, fc2.Summary)
 }
 
+func TestParseDetailJapanese(t *testing.T) {
+	body := []byte(`<html><body>
+<h1 class="text-white"> ABP-177 テストタイトル 無料で見る </h1>
+<meta property="og:title" content="ABP-177 テストタイトル 水希舞" />
+<meta property="og:image" content="https://c0.jdbstatic.com/covers/pp/pp1Z.jpg" />
+<div class="single-video-info">
+  <div class="single-video-meta"><span>品番:&nbsp;</span><a class="text-danger" href="#">ABP</a><span>-177</span></div>
+  <div class="single-video-meta"><span>発売日:&nbsp;</span><span>2014-08-01</span></div>
+  <div class="single-video-meta"><span>ジャンル:&nbsp;</span><div><a class="btn" href="#">美少女</a></div></div>
+  <div class="single-video-meta"><span>女優:&nbsp;</span><div><a class="actress" href="#">水希舞</a></div></div>
+</div>
+</body></html>`)
+	info, err := parseDetail(body, "ABP-177", "https://freejavbt.com/ABP-177")
+	require.NoError(t, err)
+	assert.Equal(t, "ABP-177", info.Number)
+	assert.Equal(t, "テストタイトル", info.Title)
+	assert.Equal(t, "2014-08-01", time.Time(info.ReleaseDate).Format("2006-01-02"))
+	assert.Equal(t, pq.StringArray{"美少女"}, info.Genres)
+	assert.Equal(t, pq.StringArray{"水希舞"}, info.Actors)
+	assert.Equal(t, "https://c0.jdbstatic.com/covers/pp/pp1Z.jpg", info.CoverURL)
+}
+
 func TestParseSearchResultsAndFalsePositives(t *testing.T) {
 	p := New()
 
@@ -109,6 +131,7 @@ func TestURLAndIDRoundTrip(t *testing.T) {
 		id     string
 	}{
 		{"https://freejavbt.com/ABP-177", "ABP-177"},
+		{"https://freejavbt.com/ja/ABP-177", "ABP-177"},
 		{"https://freejavbt.com/FC2-2812904", "FC2-2812904"},
 		{"https://freejavbt.com/ipx-001", "IPX-001"},
 	} {
