@@ -225,8 +225,8 @@ func TestMGSJapaneseGenreMappings(t *testing.T) {
 		{"厕所内", "厕所", KindContent},
 		{"有码", "", KindNonContent},
 		{"薄码", "", KindNonContent},
-		{"素股", "", KindUnmapped},
-		{"孕ませ", "", KindUnmapped},
+		{"素股", "素股", KindContent},
+		{"孕ませ", "中出内射", KindContent},
 	}
 	for _, c := range cases {
 		got, kind := Resolve(c.raw)
