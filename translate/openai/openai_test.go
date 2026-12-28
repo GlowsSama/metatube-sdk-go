@@ -104,10 +104,31 @@ func TestOpenAIValidation(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "empty API key")
 
-	oa = &OpenAI{APIKey: "k", APIUrl: "http://127.0.0.1:9/v1", APIFormat: "Responses"}
+	oa = &OpenAI{APIKey: "k", APIUrl: "http://169.254.169.254/v1", APIFormat: "Responses"}
 	_, err = oa.Translate("hello", "en", "zh-CN")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "blocked")
+
+	// 本地自建/局域网 AI 服务允许访问；单标签主机名仍拒绝。
+	for _, local := range []string{
+		"http://192.168.2.3:7863/v1",
+		"http://127.0.0.1:7863/v1",
+		"http://localhost:7863/v1",
+		"http://[::1]:7863/v1",
+	} {
+		base, err := normalizeBaseURL(local)
+		require.NoError(t, err, local)
+		assert.Contains(t, base, "7863/v1")
+	}
+	for _, blocked := range []string{
+		"http://0.0.0.0:7863/v1",
+		"http://[::]:7863/v1",
+		"http://ai:7863/v1",
+	} {
+		_, err := normalizeBaseURL(blocked)
+		require.Error(t, err, blocked)
+		assert.Contains(t, err.Error(), "blocked")
+	}
 
 	oa = &OpenAI{APIKey: "k", APIUrl: "https://api.openai.com/v1?foo=bar", APIFormat: "Responses"}
 	_, err = oa.Translate("hello", "en", "zh-CN")

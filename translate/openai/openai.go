@@ -53,27 +53,32 @@ func normalizeFormat(format string) string {
 
 func isBlockedHost(host string) bool {
 	host = strings.Trim(strings.TrimSpace(host), "[]")
-	if host == "" || strings.EqualFold(host, "localhost") ||
-		strings.HasSuffix(strings.ToLower(host), ".localhost") {
+	if host == "" {
 		return true
+	}
+	if strings.EqualFold(host, "localhost") ||
+		strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return false
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {
-		return false
+		// 单标签主机名（不含点）通常是容器/内网短名，保留拦截；localhost 除外。
+		return !strings.Contains(host, ".")
 	}
-	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsPrivate() {
+	if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
 		return true
 	}
 	if v4 := ip.To4(); v4 != nil {
-		if v4[0] == 169 && v4[1] == 254 {
+		if v4[0] == 0 || (v4[0] == 169 && v4[1] == 254) {
 			return true
 		}
-		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-			return true
-		}
-	} else if len(ip) == 16 && (ip[0]&0xfe) == 0xfc {
+		// 允许本机/局域网/自建服务（127/8、10/8、172.16/12、192.168/16、100.64/10）。
+		return false
+	}
+	if len(ip) == 16 && ip[0] == 0xff {
 		return true
 	}
+	// 允许 IPv6 环回 ::1 与唯一本地地址 fc00::/7。
 	return false
 }
 
@@ -86,9 +91,6 @@ func normalizeBaseURL(raw string) (string, error) {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
-	if err == nil && u.Host != "" && !strings.Contains(u.Hostname(), ".") && net.ParseIP(strings.Trim(u.Hostname(), "[]")) == nil {
-		return "", errors.New("openai translate: invalid API URL")
-	}
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return "", errors.New("openai translate: invalid API URL")
 	}
