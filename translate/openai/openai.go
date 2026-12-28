@@ -1,6 +1,18 @@
 package openai
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
 	openai "github.com/xjasonlyu/openai-translator"
 
 	"github.com/metatube-community/metatube-sdk-go/translate"
@@ -19,16 +31,278 @@ Rules:
 7. Only output the translation result, with no additional content.`
 
 type OpenAI struct {
-	APIKey string `json:"openai-api-key"`
-	APIUrl string `json:"openai-api-url"`
-	Model  string `json:"openai-model"`
-	Prompt string `json:"openai-prompt"`
+	APIKey    string `json:"openai-api-key"`
+	APIUrl    string `json:"openai-api-url"`
+	APIFormat string `json:"openai-api-format"`
+	Model     string `json:"openai-model"`
+	Prompt    string `json:"openai-prompt"`
+}
+
+var httpClient = &http.Client{Timeout: 90 * time.Second}
+
+func normalizeFormat(format string) string {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "responses", "response":
+		return "Responses"
+	case "anthropicmessages", "anthropic", "messages", "anthropic_messages":
+		return "AnthropicMessages"
+	default:
+		return "ChatCompletions"
+	}
+}
+
+func isBlockedHost(host string) bool {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if host == "" || strings.EqualFold(host, "localhost") ||
+		strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil && v4[0] == 169 && v4[1] == 254 {
+		return true
+	}
+	return false
+}
+
+func normalizeBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = "https://api.openai.com/v1"
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return "", errors.New("openai translate: invalid API URL")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("openai translate: API URL must not contain query or fragment")
+	}
+	if isBlockedHost(u.Hostname()) {
+		return "", errors.New("openai translate: API URL points to a blocked address")
+	}
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	for {
+		changed := false
+		lower := strings.ToLower(path)
+		for _, suffix := range []string{"/chat/completions", "/responses", "/messages", "/models"} {
+			if strings.HasSuffix(lower, suffix) {
+				path = strings.TrimRight(path[:len(path)-len(suffix)], "/")
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	if path == "" {
+		path = ""
+	}
+	return u.Scheme + "://" + u.Host + path, nil
+}
+
+func buildEndpoint(base, format string) string {
+	base = strings.TrimRight(base, "/")
+	if format == "AnthropicMessages" {
+		path := ""
+		if u, err := url.Parse(base); err == nil {
+			path = strings.TrimRight(u.Path, "/")
+		}
+		if path == "" || path == "/" {
+			base += "/v1"
+		}
+		return base + "/messages"
+	}
+	if format == "Responses" {
+		return base + "/responses"
+	}
+	return base + "/chat/completions"
+}
+
+var htmlTagRe = regexp.MustCompile(`<[^>]*>`)
+
+func sanitizeUpstreamMessage(body string) string {
+	value := htmlTagRe.ReplaceAllString(body, " ")
+	var sb strings.Builder
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			sb.WriteByte(' ')
+			continue
+		}
+		sb.WriteRune(r)
+	}
+	value = strings.Join(strings.Fields(sb.String()), " ")
+	if value == "" {
+		return "empty response"
+	}
+	if len(value) > 180 {
+		value = value[:180] + "…"
+	}
+	return value
+}
+
+func systemPrompt(oa *OpenAI) string {
+	if strings.TrimSpace(oa.Prompt) != "" {
+		return oa.Prompt
+	}
+	return defaultSystemPrompt
+}
+
+func userTexts(q, source, target string) []string {
+	prompt := "Please translate the following text"
+	src := openai.LookupLanguage(source)
+	dst := openai.LookupLanguage(target)
+	if src == "" || src == "auto" {
+		prompt += fmt.Sprintf(" into %s:", dst)
+	} else {
+		prompt += fmt.Sprintf(" from %s to %s:", src, dst)
+	}
+	return []string{prompt, q}
+}
+
+func (oa *OpenAI) translateDirect(q, source, target, format string) (string, error) {
+	base, err := normalizeBaseURL(oa.APIUrl)
+	if err != nil {
+		return "", err
+	}
+	endpoint := buildEndpoint(base, format)
+	model := strings.TrimSpace(oa.Model)
+	if model == "" {
+		if format == "AnthropicMessages" {
+			model = "claude-3-5-haiku-latest"
+		} else {
+			model = "gpt-4o-mini"
+		}
+	}
+	texts := userTexts(q, source, target)
+	payload := map[string]any{
+		"model":       model,
+		"temperature": 0,
+		"stream":      false,
+	}
+	if format == "Responses" {
+		input := make([]map[string]string, 0, len(texts))
+		for _, text := range texts {
+			input = append(input, map[string]string{"role": "user", "content": text})
+		}
+		payload["instructions"] = systemPrompt(oa)
+		payload["input"] = input
+		payload["max_output_tokens"] = 4096
+	} else {
+		messages := make([]map[string]string, 0, len(texts))
+		for _, text := range texts {
+			messages = append(messages, map[string]string{"role": "user", "content": text})
+		}
+		payload["system"] = systemPrompt(oa)
+		payload["messages"] = messages
+		payload["max_tokens"] = 4096
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if format == "AnthropicMessages" {
+		req.Header.Set("x-api-key", oa.APIKey)
+		req.Header.Set("anthropic-version", "2023-06-01")
+	} else {
+		req.Header.Set("Authorization", "Bearer "+oa.APIKey)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("openai translate: HTTP %d: %s", resp.StatusCode, sanitizeUpstreamMessage(string(respBody)))
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		return "", err
+	}
+	if format == "Responses" {
+		if text, ok := parsed["output_text"].(string); ok && strings.TrimSpace(text) != "" {
+			return text, nil
+		}
+		if output, ok := parsed["output"].([]any); ok {
+			var sb strings.Builder
+			for _, item := range output {
+				m, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if content, ok := m["content"].([]any); ok {
+					for _, part := range content {
+						pm, ok := part.(map[string]any)
+						if !ok {
+							continue
+						}
+						if text, ok := pm["text"].(string); ok {
+							sb.WriteString(text)
+						}
+					}
+				} else if text, ok := m["text"].(string); ok {
+					sb.WriteString(text)
+				}
+			}
+			if sb.Len() > 0 {
+				return sb.String(), nil
+			}
+		}
+		return "", errors.New("openai translate: empty response")
+	}
+	if content, ok := parsed["content"].([]any); ok {
+		var sb strings.Builder
+		for _, block := range content {
+			bm, ok := block.(map[string]any)
+			if !ok {
+				continue
+			}
+			if typ, _ := bm["type"].(string); typ != "" && typ != "text" {
+				continue
+			}
+			if text, ok := bm["text"].(string); ok {
+				sb.WriteString(text)
+			}
+		}
+		if sb.Len() > 0 {
+			return sb.String(), nil
+		}
+	}
+	return "", errors.New("openai translate: empty response")
 }
 
 func (oa *OpenAI) Translate(q, source, target string) (result string, err error) {
+	if strings.TrimSpace(oa.APIKey) == "" {
+		return "", errors.New("openai translate: empty API key")
+	}
+	format := normalizeFormat(oa.APIFormat)
+	if format == "Responses" || format == "AnthropicMessages" {
+		return oa.translateDirect(q, source, target, format)
+	}
 	var opts []openai.TranslatorOption
-	if oa.APIUrl != "" {
-		opts = append(opts, openai.WithBaseURL(oa.APIUrl))
+	if strings.TrimSpace(oa.APIUrl) != "" {
+		base, err := normalizeBaseURL(oa.APIUrl)
+		if err != nil {
+			return "", err
+		}
+		opts = append(opts, openai.WithBaseURL(base))
 	}
 	return openai.
 		NewTranslator(oa.APIKey, opts...).

@@ -2,9 +2,13 @@ package route
 
 import (
 	"bytes"
+	"fmt"
 	"image"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/render"
@@ -35,6 +39,30 @@ type imageQuery struct {
 	Auto     bool    `form:"auto"`
 	Badge    string  `form:"badge"`
 	Quality  int     `form:"quality"`
+}
+
+func validateImageURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fmt.Errorf("empty image url")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return fmt.Errorf("invalid image url")
+	}
+	host := strings.Trim(strings.TrimSpace(u.Hostname()), "[]")
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return fmt.Errorf("blocked image host")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return fmt.Errorf("blocked image host")
+		}
+		if v4 := ip.To4(); v4 != nil && v4[0] == 169 && v4[1] == 254 {
+			return fmt.Errorf("blocked image host")
+		}
+	}
+	return nil
 }
 
 func getImage(app *engine.Engine, typ imageType) gin.HandlerFunc {
@@ -84,6 +112,10 @@ func getImage(app *engine.Engine, typ imageType) gin.HandlerFunc {
 			err error
 		)
 		if query.URL != "" /* specified URL */ {
+			if err := validateImageURL(query.URL); err != nil {
+				abortWithStatusMessage(c, http.StatusBadRequest, err)
+				return
+			}
 			var provider mt.Provider
 			if isActorProvider {
 				provider = app.MustGetActorProviderByName(uri.Provider)

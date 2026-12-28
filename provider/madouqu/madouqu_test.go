@@ -81,9 +81,9 @@ func newMadouQuTestServer(t *testing.T) *httptest.Server {
 		case r.URL.Path == "/" && r.URL.Query().Get("s") != "":
 			// Unrelated popular fallback listing.
 			_, _ = w.Write([]byte(searchFixture))
-		case r.URL.Path == "/mdx-0267/":
+		case r.URL.Path == "/video/mdx-0267/" || r.URL.Path == "/mdx-0267/":
 			_, _ = w.Write([]byte(detailFixture))
-		case r.URL.Path == "/520/":
+		case r.URL.Path == "/video/520/" || r.URL.Path == "/520/":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("error code: 520"))
 		default:
@@ -107,7 +107,7 @@ func TestMadouQu_ParseMovieIDFromURL(t *testing.T) {
 	id, err := p.ParseMovieIDFromURL("https://madouqu.com/mdx-0267/")
 	require.NoError(t, err)
 	assert.Equal(t, "mdx-0267", id)
-	assert.Equal(t, "https://madouqu.com/mdx-0267/", fmt.Sprintf(movieURL, id))
+	assert.Equal(t, "https://madouqu.com/video/mdx-0267/", fmt.Sprintf(movieURL, id))
 	_, err = p.ParseMovieIDFromURL("https://madouqu.com/")
 	assert.ErrorIs(t, err, provider.ErrInvalidURL)
 	_, err = p.ParseMovieIDFromURL("://bad")
@@ -138,7 +138,7 @@ func TestMadouQu_Offline(t *testing.T) {
 	assert.Equal(t, "MDX-0267", info.Number)
 	assert.Equal(t, "麻豆传媒 厨房偷情", info.Title)
 	assert.Equal(t, "MadouQu", info.Provider)
-	assert.Equal(t, "https://madouqu.com/mdx-0267/", info.Homepage)
+	assert.Equal(t, "https://madouqu.com/video/mdx-0267/", info.Homepage)
 	assert.Equal(t, "https://madouqu.com/wp-content/uploads/2023/03/1678787961-49cc48460b5afc7.jpg", info.CoverURL)
 	assert.Equal(t, info.CoverURL, info.ThumbURL)
 	assert.Equal(t, []string{"李蓉蓉", "艾悠"}, []string(info.Actors))
@@ -148,7 +148,7 @@ func TestMadouQu_Offline(t *testing.T) {
 	byURL, err := p.GetMovieInfoByURL("https://madouqu.com/mdx-0267/")
 	require.NoError(t, err)
 	assert.Equal(t, info.ID, byURL.ID)
-	assert.Equal(t, info.Homepage, byURL.Homepage)
+	assert.Equal(t, "https://madouqu.com/mdx-0267/", byURL.Homepage)
 
 	results, err := p.SearchMovie("mdx-0267")
 	require.NoError(t, err)
@@ -199,6 +199,73 @@ func TestMadouQu_FilterResults(t *testing.T) {
 		{ID: "other", Number: "OTHER-1", Title: "unrelated", Provider: Name, Homepage: "https://madouqu.com/other/"},
 		{ID: "other2", Number: "", Title: "invalid", Provider: Name, Homepage: "https://madouqu.com/other2/"},
 	}), 1)
+}
+
+const currentDetailFixture = `<html><body>
+<article class="entry post-29936 post type-post status-publish format-standard hentry category-modelmedia">
+  <header class="entry-header">
+    <div class="card-meta">
+      <a class="category-label" href="https://madouqu.com/modelmedia/">麻豆传媒</a>
+      <a class="post-tag-label" href="https://madouqu.com/video/tag/li/">李蓉蓉</a>
+      <time datetime="2023-05-17T08:55:52+08:00">2023-05-17</time>
+    </div>
+    <h1>MDX-0267 痴女人妻性欲无极限</h1>
+  </header>
+  <p><img src="https://md.hm1225.cyou/wp-content/uploads/2023/05/cover.webp" srcset="https://img.madouqu.com/wp-content/uploads/2023/05/cover.webp 720w, https://img.madouqu.com/wp-content/uploads/2023/05/cover-300x168.webp 300w"/></p>
+  <p>麻豆番號：MDX-0267</p>
+  <p>麻豆片名：痴女人妻性欲无极限</p>
+  <p><a href="https://madouqu.com/tags">麻豆女郎</a>：<a href="https://madouqu.com/video/tag/li/" rel="tag">李蓉蓉</a></p>
+</article>
+</body></html>`
+
+const currentSearchFixture = `<html><body>
+<div class="resource-grid">
+<article class="resource-card post-29936 post type-post status-publish format-standard hentry category-modelmedia">
+  <a class="cover-link" href="https://madouqu.com/video/mdx-0267/" title="新标签页打开">
+    <img class="mdqn-cover skip-lazy" src="https://img.madouqu.com/wp-content/uploads/2023/05/cover-168x112.webp"/>
+  </a>
+  <div class="card-body">
+    <div class="card-meta"><a class="category-label" href="https://madouqu.com/modelmedia/">麻豆传媒</a><time datetime="2023-05-17T08:55:52+08:00">2023-05-17</time></div>
+    <h2><a href="https://madouqu.com/video/mdx-0267/" title="新标签页打开">MDX-0267 痴女人妻性欲无极限</a></h2>
+  </div>
+</article>
+</div>
+</body></html>`
+
+func TestMadouQu_CurrentLayoutOffline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/" && r.URL.Query().Get("s") == "mdx-0267":
+			_, _ = w.Write([]byte(currentSearchFixture))
+		case r.URL.Path == "/video/mdx-0267/":
+			_, _ = w.Write([]byte(currentDetailFixture))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("404 Not Found"))
+		}
+	}))
+	defer srv.Close()
+
+	p := newOfflineMadouQu(srv)
+	info, err := p.GetMovieInfoByID("mdx-0267")
+	require.NoError(t, err)
+	require.True(t, info.IsValid())
+	assert.Equal(t, "mdx-0267", info.ID)
+	assert.Equal(t, "MDX-0267", info.Number)
+	assert.Equal(t, "痴女人妻性欲无极限", info.Title)
+	assert.Equal(t, []string{"李蓉蓉"}, []string(info.Actors))
+	assert.Equal(t, "麻豆传媒", info.Maker)
+	assert.Equal(t, "https://img.madouqu.com/wp-content/uploads/2023/05/cover.webp", info.CoverURL)
+	assert.Equal(t, "2023-05-17", time.Time(info.ReleaseDate).Format("2006-01-02"))
+
+	results, err := p.SearchMovie("mdx-0267")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "mdx-0267", results[0].ID)
+	assert.Equal(t, "MDX-0267", results[0].Number)
+	assert.Equal(t, "痴女人妻性欲无极限", results[0].Title)
+	assert.Equal(t, "https://img.madouqu.com/wp-content/uploads/2023/05/cover-168x112.webp", results[0].ThumbURL)
+	assert.Equal(t, "2023-05-17", time.Time(results[0].ReleaseDate).Format("2006-01-02"))
 }
 
 func TestMadouQu_GetMovieInfoByID(t *testing.T) {

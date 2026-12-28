@@ -43,14 +43,14 @@ func New(app *engine.Engine, v auth.Validator) *gin.Engine {
 		system.GET("/providers", getProviders(app))
 	}
 
-	public := r.Group("/v1",
-		// It's planned to cache public data for
-		// a long time, especially behind a CDN.
-		cachePublicSMaxAge(180*24*time.Hour))
+	public := r.Group("/v1")
 	{
-		public.GET("/translate", getTranslate())
+		public.GET("/translate", cacheNoStore(), getTranslate())
 
-		images := public.Group("/images")
+		images := public.Group("/images",
+			// Public image responses are cacheable; errors still carry the same
+			// cache middleware, so keep it scoped to successful image routes.
+			cachePublicSMaxAge(180*24*time.Hour))
 		{
 			images.GET("/primary/:provider/:id", getImage(app, primaryImageType))
 			images.GET("/thumb/:provider/:id", getImage(app, thumbImageType))
@@ -164,6 +164,7 @@ func getProviders(app *engine.Engine) gin.HandlerFunc {
 }
 
 func abortWithError(c *gin.Context, err error) {
+	c.Header("Cache-Control", "no-store")
 	var e *errors.HTTPError
 	if goerr.As(err, &e) {
 		c.AbortWithStatusJSON(e.Code, &responseMessage{Error: e})
@@ -177,6 +178,7 @@ func abortWithError(c *gin.Context, err error) {
 }
 
 func abortWithStatusMessage(c *gin.Context, code int, message any) {
+	c.Header("Cache-Control", "no-store")
 	c.AbortWithStatusJSON(code, &responseMessage{
 		Error: errors.New(code, fmt.Sprintf("%v", message)),
 	})
