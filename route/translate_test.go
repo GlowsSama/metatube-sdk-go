@@ -1,0 +1,70 @@
+package route
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/metatube-community/metatube-sdk-go/translate"
+)
+
+type fakeTranslate struct {
+	Key string `json:"openai-api-key"`
+}
+
+func (f *fakeTranslate) Translate(text, from, to string) (string, error) {
+	return text + "|" + from + "|" + to + "|" + f.Key, nil
+}
+
+func init() {
+	translate.Register(&fakeTranslate{})
+}
+
+func TestTranslatePostAndGet(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/v1/translate", getTranslate())
+	r.POST("/v1/translate", postTranslate())
+
+	body, _ := json.Marshal(map[string]any{
+		"q":              "hello",
+		"to":             "zh-CN",
+		"engine":         "fakeTranslate",
+		"openai-api-key": "secret",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/translate", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp struct {
+		Data translateResponse `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "hello|auto|zh-CN|secret", resp.Data.Text)
+
+	req = httptest.NewRequest(http.MethodGet, "/v1/translate?q=hello&to=zh-CN&engine=fakeTranslate&openai-api-key=secret", nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "hello|auto|zh-CN|secret", resp.Data.Text)
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/translate", bytes.NewReader([]byte(`{"q":"hello"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/translate", bytes.NewReader([]byte(`{bad`)))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}

@@ -51,6 +51,9 @@ func validateImageURL(raw string) error {
 		return fmt.Errorf("invalid image url")
 	}
 	host := strings.Trim(strings.TrimSpace(u.Hostname()), "[]")
+	if host == "" {
+		return fmt.Errorf("invalid image url")
+	}
 	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
 		return fmt.Errorf("blocked image host")
 	}
@@ -59,6 +62,21 @@ func validateImageURL(raw string) error {
 			return fmt.Errorf("blocked image host")
 		}
 		if v4 := ip.To4(); v4 != nil && v4[0] == 169 && v4[1] == 254 {
+			return fmt.Errorf("blocked image host")
+		}
+	} else {
+		lower := strings.ToLower(host)
+		if !strings.Contains(lower, ".") || strings.HasPrefix(lower, "0x") || strings.Contains(lower, "0x") {
+			return fmt.Errorf("blocked image host")
+		}
+		numeric := true
+		for _, r := range lower {
+			if (r < '0' || r > '9') && r != '.' {
+				numeric = false
+				break
+			}
+		}
+		if numeric {
 			return fmt.Errorf("blocked image host")
 		}
 	}
@@ -153,6 +171,10 @@ func getImage(app *engine.Engine, typ imageType) gin.HandlerFunc {
 		if query.Badge != "" {
 			if !badge.IsValidTarget(query.Badge) {
 				abortWithStatusMessage(c, http.StatusBadRequest, "invalid badge")
+				return
+			}
+			if err := validateImageURL(query.Badge); err != nil {
+				abortWithStatusMessage(c, http.StatusBadRequest, "blocked badge host")
 				return
 			}
 			if img, err = badge.Badge(img, query.Badge); err != nil {

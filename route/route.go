@@ -4,6 +4,7 @@ import (
 	goerr "errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -46,6 +47,7 @@ func New(app *engine.Engine, v auth.Validator) *gin.Engine {
 	public := r.Group("/v1")
 	{
 		public.GET("/translate", cacheNoStore(), getTranslate())
+		public.POST("/translate", cacheNoStore(), postTranslate())
 
 		images := public.Group("/images",
 			// Public image responses are cacheable; errors still carry the same
@@ -88,7 +90,7 @@ func New(app *engine.Engine, v auth.Validator) *gin.Engine {
 			reviews.GET("/:provider/:id", getReview(app))
 		}
 
-		genres := private.Group("/genres")
+		genres := private.Group("/genres", cacheNoStore())
 		{
 			genres.GET("", getGenres(app))
 			genres.GET("/projection", getGenreProjection(app))
@@ -163,11 +165,29 @@ func getProviders(app *engine.Engine) gin.HandlerFunc {
 	}
 }
 
+var (
+	errSecretKeyRe = regexp.MustCompile(`(?i)\bsk-[A-Za-z0-9_-]{4,}\b`)
+	errBearerRe    = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
+	errAPIKeyRe    = regexp.MustCompile(`(?i)\b(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+`)
+	errURLRe       = regexp.MustCompile(`https?://[^\s"'<>]+`)
+)
+
+func sanitizeErrorMessage(message string) string {
+	message = errSecretKeyRe.ReplaceAllString(message, "sk-***")
+	message = errBearerRe.ReplaceAllString(message, "Bearer ***")
+	message = errAPIKeyRe.ReplaceAllString(message, "$1=***")
+	message = errURLRe.ReplaceAllString(message, "[url]")
+	return message
+}
+
 func abortWithError(c *gin.Context, err error) {
 	c.Header("Cache-Control", "no-store")
 	var e *errors.HTTPError
 	if goerr.As(err, &e) {
-		c.AbortWithStatusJSON(e.Code, &responseMessage{Error: e})
+		c.AbortWithStatusJSON(e.Code, &responseMessage{Error: &errors.HTTPError{
+			Code:    e.Code,
+			Message: sanitizeErrorMessage(e.Error()),
+		}})
 		return
 	}
 	code := http.StatusInternalServerError
@@ -180,7 +200,7 @@ func abortWithError(c *gin.Context, err error) {
 func abortWithStatusMessage(c *gin.Context, code int, message any) {
 	c.Header("Cache-Control", "no-store")
 	c.AbortWithStatusJSON(code, &responseMessage{
-		Error: errors.New(code, fmt.Sprintf("%v", message)),
+		Error: errors.New(code, sanitizeErrorMessage(fmt.Sprintf("%v", message))),
 	})
 }
 

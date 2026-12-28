@@ -17,6 +17,7 @@ var genrePageHTML []byte
 // getGenrePage 提供流派总览页（浏览器打开 /genres），不依赖 Jellyfin/Emby 客户端。
 func getGenrePage() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", genrePageHTML)
 	}
 }

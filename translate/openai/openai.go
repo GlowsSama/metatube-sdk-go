@@ -44,7 +44,7 @@ func normalizeFormat(format string) string {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "responses", "response":
 		return "Responses"
-	case "anthropicmessages", "anthropic", "messages", "anthropic_messages":
+	case "anthropicmessages", "anthropic", "messages", "anthropic_messages", "anthropic-messages":
 		return "AnthropicMessages"
 	default:
 		return "ChatCompletions"
@@ -61,10 +61,17 @@ func isBlockedHost(host string) bool {
 	if ip == nil {
 		return false
 	}
-	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsPrivate() {
 		return true
 	}
-	if v4 := ip.To4(); v4 != nil && v4[0] == 169 && v4[1] == 254 {
+	if v4 := ip.To4(); v4 != nil {
+		if v4[0] == 169 && v4[1] == 254 {
+			return true
+		}
+		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+			return true
+		}
+	} else if len(ip) == 16 && (ip[0]&0xfe) == 0xfc {
 		return true
 	}
 	return false
@@ -79,6 +86,9 @@ func normalizeBaseURL(raw string) (string, error) {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
+	if err == nil && u.Host != "" && !strings.Contains(u.Hostname(), ".") && net.ParseIP(strings.Trim(u.Hostname(), "[]")) == nil {
+		return "", errors.New("openai translate: invalid API URL")
+	}
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return "", errors.New("openai translate: invalid API URL")
 	}
@@ -106,7 +116,7 @@ func normalizeBaseURL(raw string) (string, error) {
 	if path == "" {
 		path = ""
 	}
-	return u.Scheme + "://" + u.Host + path, nil
+	return u.Scheme + "://" + strings.ToLower(u.Host) + path, nil
 }
 
 func buildEndpoint(base, format string) string {
@@ -127,10 +137,20 @@ func buildEndpoint(base, format string) string {
 	return base + "/chat/completions"
 }
 
-var htmlTagRe = regexp.MustCompile(`<[^>]*>`)
+var (
+	htmlTagRe = regexp.MustCompile(`<[^>]*>`)
+	skKeyRe   = regexp.MustCompile(`(?i)\bsk-[A-Za-z0-9_-]{4,}\b`)
+	bearerRe  = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
+	apiKeyRe  = regexp.MustCompile(`(?i)\b(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+`)
+	urlCredRe = regexp.MustCompile(`(?i)(https?://)[^\s"'<>]+`)
+)
 
 func sanitizeUpstreamMessage(body string) string {
 	value := htmlTagRe.ReplaceAllString(body, " ")
+	value = skKeyRe.ReplaceAllString(value, "sk-***")
+	value = bearerRe.ReplaceAllString(value, "Bearer ***")
+	value = apiKeyRe.ReplaceAllString(value, "$1=***")
+	value = urlCredRe.ReplaceAllString(value, "${1}[redacted]")
 	var sb strings.Builder
 	for _, r := range value {
 		if r < 0x20 || r == 0x7f {
@@ -147,6 +167,24 @@ func sanitizeUpstreamMessage(body string) string {
 		value = value[:180] + "…"
 	}
 	return value
+}
+
+func responseTruncatedReason(parsed map[string]any) string {
+	if incomplete, ok := parsed["incomplete_details"].(map[string]any); ok {
+		if reason, ok := incomplete["reason"].(string); ok && reason != "" {
+			return reason
+		}
+	}
+	if choices, ok := parsed["choices"].([]any); ok && len(choices) > 0 {
+		if choice, ok := choices[0].(map[string]any); ok {
+			if reason, ok := choice["finish_reason"].(string); ok {
+				if strings.EqualFold(reason, "length") || strings.EqualFold(reason, "max_tokens") || strings.EqualFold(reason, "max_output_tokens") {
+					return reason
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func systemPrompt(oa *OpenAI) string {
@@ -265,6 +303,18 @@ func (oa *OpenAI) translateDirect(q, source, target, format string) (string, err
 				return sb.String(), nil
 			}
 		}
+		if choices, ok := parsed["choices"].([]any); ok && len(choices) > 0 {
+			if choice, ok := choices[0].(map[string]any); ok {
+				if message, ok := choice["message"].(map[string]any); ok {
+					if text, ok := message["content"].(string); ok && strings.TrimSpace(text) != "" {
+						return text, nil
+					}
+				}
+			}
+		}
+		if reason := responseTruncatedReason(parsed); reason != "" {
+			return "", fmt.Errorf("openai translate: response truncated (%s)", reason)
+		}
 		return "", errors.New("openai translate: empty response")
 	}
 	if content, ok := parsed["content"].([]any); ok {
@@ -312,7 +362,7 @@ func (oa *OpenAI) Translate(q, source, target string) (result string, err error)
 			openai.WithSystemPrompt(map[bool]string{
 				true:  oa.Prompt,
 				false: defaultSystemPrompt,
-			}[oa.Prompt != ""]),
+			}[strings.TrimSpace(oa.Prompt) != ""]),
 		)
 }
 

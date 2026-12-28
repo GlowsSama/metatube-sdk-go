@@ -1,7 +1,10 @@
 package route
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/schema"
@@ -27,43 +30,97 @@ type translateResponse struct {
 	Text string `json:"translated_text"`
 }
 
+func translateWithValues(c *gin.Context, decoder *schema.Decoder, query *translateQuery, values url.Values) {
+	if query.From == "" {
+		query.From = "auto"
+	}
+	if query.Q == "" || query.To == "" || query.Engine == "" {
+		abortWithStatusMessage(c, http.StatusBadRequest, "missing required parameters: q, to, engine")
+		return
+	}
+	if !translate.Supported(query.Engine) {
+		abortWithStatusMessage(c, http.StatusBadRequest, translate.ErrTranslator)
+		return
+	}
+	decode := func(v any) error {
+		return decoder.Decode(v, values)
+	}
+	result, err := translate.
+		New(query.Engine, decode).
+		Translate(query.Q, query.From, query.To)
+	if err != nil {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "invalid api url") ||
+			strings.Contains(msg, "must not contain query") ||
+			strings.Contains(msg, "blocked address") ||
+			strings.Contains(msg, "empty api key") {
+			abortWithStatusMessage(c, http.StatusBadRequest, err)
+			return
+		}
+		abortWithError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, &responseMessage{
+		Data: &translateResponse{
+			From: query.From,
+			To:   query.To,
+			Text: result,
+		},
+	})
+}
+
 func getTranslate() gin.HandlerFunc {
 	decoder := schema.NewDecoder()
 	decoder.SetAliasTag("json")
 	decoder.IgnoreUnknownKeys(true)
 
 	return func(c *gin.Context) {
-		query := &translateQuery{
-			From: "auto",
-		}
+		query := &translateQuery{}
 		if err := c.ShouldBindQuery(query); err != nil {
 			abortWithStatusMessage(c, http.StatusBadRequest, err)
 			return
 		}
+		translateWithValues(c, decoder, query, c.Request.URL.Query())
+	}
+}
 
-		if !translate.Supported(query.Engine) {
-			abortWithStatusMessage(c, http.StatusBadRequest, translate.ErrTranslator)
+func postTranslate() gin.HandlerFunc {
+	decoder := schema.NewDecoder()
+	decoder.SetAliasTag("json")
+	decoder.IgnoreUnknownKeys(true)
+
+	return func(c *gin.Context) {
+		body := make(map[string]any)
+		if err := c.ShouldBindJSON(&body); err != nil {
+			abortWithStatusMessage(c, http.StatusBadRequest, err)
 			return
 		}
-
-		decode := func(v any) error {
-			return decoder.Decode(v, c.Request.URL.Query())
+		values := make(url.Values, len(body))
+		for key, raw := range body {
+			if raw == nil {
+				continue
+			}
+			switch v := raw.(type) {
+			case string:
+				values.Set(key, v)
+			case []any:
+				parts := make([]string, 0, len(v))
+				for _, item := range v {
+					if item != nil {
+						parts = append(parts, fmt.Sprint(item))
+					}
+				}
+				values.Set(key, strings.Join(parts, ","))
+			default:
+				values.Set(key, fmt.Sprint(v))
+			}
 		}
-
-		result, err := translate.
-			New(query.Engine, decode).
-			Translate(query.Q, query.From, query.To)
-		if err != nil {
-			abortWithError(c, err)
-			return
+		query := &translateQuery{
+			Q:      values.Get("q"),
+			From:   values.Get("from"),
+			To:     values.Get("to"),
+			Engine: values.Get("engine"),
 		}
-
-		c.JSON(http.StatusOK, &responseMessage{
-			Data: &translateResponse{
-				From: query.From,
-				To:   query.To,
-				Text: result,
-			},
-		})
+		translateWithValues(c, decoder, query, values)
 	}
 }

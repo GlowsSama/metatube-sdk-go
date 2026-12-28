@@ -181,39 +181,26 @@ func (e *Engine) ListGenreUnmapped() ([]model.GenreUnmapped, error) {
 		row, ok := existingByKey[key]
 		if !ok {
 			row = model.GenreUnmapped{SourceGenre: key, RawGenre: rawNames[key], Count: count, LastSeen: now}
-			_ = e.db.Create(&row).Error
 		} else {
 			row.RawGenre = rawNames[key]
 			row.Count = count
 			if row.LastSeen.IsZero() {
 				row.LastSeen = now
 			}
-			if old, okOld := existingByKey[key]; !okOld || old.Count != count || old.RawGenre != row.RawGenre {
-				_ = e.db.Model(&model.GenreUnmapped{}).Where("source_genre = ?", key).
-					Updates(map[string]interface{}{"count": count, "raw_genre": row.RawGenre}).Error
-			}
 		}
 		pending = append(pending, row)
 	}
-	stale := make([]string, 0)
 	for key, row := range existingByKey {
 		if _, ok := counts[key]; ok {
 			continue
 		}
-		// 历史登记过但库里当前没有对应行（或测试/旧数据未落库）时保留原记录，
-		// 但已被静态词表或用户决定覆盖的旧记录要清掉。
 		if _, decided := decisions[key]; decided {
-			stale = append(stale, key)
 			continue
 		}
 		if _, kind := genre.Resolve(row.RawGenre); kind != genre.KindUnmapped {
-			stale = append(stale, key)
 			continue
 		}
 		pending = append(pending, row)
-	}
-	if len(stale) > 0 {
-		_ = e.db.Where("source_genre IN ?", stale).Delete(&model.GenreUnmapped{}).Error
 	}
 	sort.Slice(pending, func(i, j int) bool {
 		if pending[i].Count != pending[j].Count {
