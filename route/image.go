@@ -125,6 +125,20 @@ func getImage(app *engine.Engine, typ imageType) gin.HandlerFunc {
 			return
 		}
 
+		if query.Badge != "" {
+			if !badge.IsValidTarget(query.Badge) {
+				abortWithStatusMessage(c, http.StatusBadRequest, "invalid badge")
+				return
+			}
+			lowerBadge := strings.ToLower(strings.TrimSpace(query.Badge))
+			if strings.HasPrefix(lowerBadge, "http://") || strings.HasPrefix(lowerBadge, "https://") {
+				if err := validateImageURL(query.Badge); err != nil {
+					abortWithStatusMessage(c, http.StatusBadRequest, "blocked badge host")
+					return
+				}
+			}
+		}
+
 		var (
 			img image.Image
 			err error
@@ -169,14 +183,6 @@ func getImage(app *engine.Engine, typ imageType) gin.HandlerFunc {
 		}
 
 		if query.Badge != "" {
-			if !badge.IsValidTarget(query.Badge) {
-				abortWithStatusMessage(c, http.StatusBadRequest, "invalid badge")
-				return
-			}
-			if err := validateImageURL(query.Badge); err != nil {
-				abortWithStatusMessage(c, http.StatusBadRequest, "blocked badge host")
-				return
-			}
 			if img, err = badge.Badge(img, query.Badge); err != nil {
 				abortWithError(c, err)
 				return

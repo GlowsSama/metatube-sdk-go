@@ -67,4 +67,21 @@ func TestTranslatePostAndGet(t *testing.T) {
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	req = httptest.NewRequest(http.MethodGet, "/v1/translate", nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "missing required parameters")
+}
+
+func TestSanitizeErrorMessageNetwork(t *testing.T) {
+	msg := sanitizeErrorMessage(`Post "http://127.0.0.1:7863/v1/chat/completions": dial tcp 127.0.0.1:7863: connect: connection refused`)
+	assert.NotContains(t, msg, "127.0.0.1")
+	assert.Contains(t, msg, "[url]")
+	assert.Contains(t, msg, "dial tcp [host]")
+
+	msg = sanitizeErrorMessage(`dial tcp [::1]:7863: connect: connection refused`)
+	assert.NotContains(t, msg, "::1")
+	assert.Contains(t, msg, "dial tcp [host]")
 }

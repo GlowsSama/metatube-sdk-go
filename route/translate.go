@@ -18,10 +18,10 @@ import (
 )
 
 type translateQuery struct {
-	Q      string `form:"q" binding:"required"`
+	Q      string `form:"q"`
 	From   string `form:"from"`
-	To     string `form:"to" binding:"required"`
-	Engine string `form:"engine" binding:"required"`
+	To     string `form:"to"`
+	Engine string `form:"engine"`
 }
 
 type translateResponse struct {
@@ -53,7 +53,8 @@ func translateWithValues(c *gin.Context, decoder *schema.Decoder, query *transla
 		if strings.Contains(msg, "invalid api url") ||
 			strings.Contains(msg, "must not contain query") ||
 			strings.Contains(msg, "blocked address") ||
-			strings.Contains(msg, "empty api key") {
+			strings.Contains(msg, "empty api key") ||
+			strings.Contains(msg, "unsupported api format") {
 			abortWithStatusMessage(c, http.StatusBadRequest, err)
 			return
 		}

@@ -135,6 +135,11 @@ func TestOpenAIValidation(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "query")
 
+	oa = &OpenAI{APIKey: "k", APIUrl: "https://api.openai.com/v1", APIFormat: "bogus-format"}
+	_, err = oa.Translate("hello", "en", "zh-CN")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported API format")
+
 	base, err := normalizeBaseURL("api.deepseek.com/v1/chat/completions/models/")
 	require.NoError(t, err)
 	assert.Equal(t, "https://api.deepseek.com/v1", base)

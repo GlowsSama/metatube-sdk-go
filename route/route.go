@@ -170,6 +170,8 @@ var (
 	errBearerRe    = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
 	errAPIKeyRe    = regexp.MustCompile(`(?i)\b(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+`)
 	errURLRe       = regexp.MustCompile(`https?://[^\s"'<>]+`)
+	errDialRe      = regexp.MustCompile(`(?i)\bdial tcp\s+(\[[^\]]+\]|[^\s:]+):\d+`)
+	errLookupRe    = regexp.MustCompile(`(?i)\blookup\s+[^\s:]+`)
 )
 
 func sanitizeErrorMessage(message string) string {
@@ -177,6 +179,8 @@ func sanitizeErrorMessage(message string) string {
 	message = errBearerRe.ReplaceAllString(message, "Bearer ***")
 	message = errAPIKeyRe.ReplaceAllString(message, "$1=***")
 	message = errURLRe.ReplaceAllString(message, "[url]")
+	message = errDialRe.ReplaceAllString(message, "dial tcp [host]")
+	message = errLookupRe.ReplaceAllString(message, "lookup [host]")
 	return message
 }
 

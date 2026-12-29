@@ -40,14 +40,20 @@ type OpenAI struct {
 
 var httpClient = &http.Client{Timeout: 90 * time.Second}
 
-func normalizeFormat(format string) string {
-	switch strings.ToLower(strings.TrimSpace(format)) {
+func normalizeFormat(format string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(format))
+	if value == "" {
+		return "ChatCompletions", nil
+	}
+	switch value {
+	case "chatcompletions", "chat-completions", "chat_completions", "chat", "openai", "default":
+		return "ChatCompletions", nil
 	case "responses", "response":
-		return "Responses"
+		return "Responses", nil
 	case "anthropicmessages", "anthropic", "messages", "anthropic_messages", "anthropic-messages":
-		return "AnthropicMessages"
+		return "AnthropicMessages", nil
 	default:
-		return "ChatCompletions"
+		return "", fmt.Errorf("openai translate: unsupported API format %q", strings.TrimSpace(format))
 	}
 }
 
@@ -344,7 +350,10 @@ func (oa *OpenAI) Translate(q, source, target string) (result string, err error)
 	if strings.TrimSpace(oa.APIKey) == "" {
 		return "", errors.New("openai translate: empty API key")
 	}
-	format := normalizeFormat(oa.APIFormat)
+	format, err := normalizeFormat(oa.APIFormat)
+	if err != nil {
+		return "", err
+	}
 	if format == "Responses" || format == "AnthropicMessages" {
 		return oa.translateDirect(q, source, target, format)
 	}
