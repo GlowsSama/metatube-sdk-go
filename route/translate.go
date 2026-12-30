@@ -1,7 +1,7 @@
 package route
 
 import (
-	"fmt"
+	goerr "errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -30,6 +30,18 @@ type translateResponse struct {
 	Text string `json:"translated_text"`
 }
 
+type translateOptionDecodeError struct {
+	err error
+}
+
+func (e *translateOptionDecodeError) Error() string {
+	return e.err.Error()
+}
+
+func (e *translateOptionDecodeError) Unwrap() error {
+	return e.err
+}
+
 func translateWithValues(c *gin.Context, decoder *schema.Decoder, query *translateQuery, values url.Values) {
 	if query.From == "" {
 		query.From = "auto"
@@ -43,12 +55,20 @@ func translateWithValues(c *gin.Context, decoder *schema.Decoder, query *transla
 		return
 	}
 	decode := func(v any) error {
-		return decoder.Decode(v, values)
+		if err := decoder.Decode(v, values); err != nil {
+			return &translateOptionDecodeError{err: err}
+		}
+		return nil
 	}
 	result, err := translate.
 		New(query.Engine, decode).
 		Translate(query.Q, query.From, query.To)
 	if err != nil {
+		var decodeErr *translateOptionDecodeError
+		if goerr.As(err, &decodeErr) {
+			abortWithStatusMessage(c, http.StatusBadRequest, "invalid translate options: "+decodeErr.Error())
+			return
+		}
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "invalid api url") ||
 			strings.Contains(msg, "must not contain query") ||
@@ -101,20 +121,12 @@ func postTranslate() gin.HandlerFunc {
 			if raw == nil {
 				continue
 			}
-			switch v := raw.(type) {
-			case string:
-				values.Set(key, v)
-			case []any:
-				parts := make([]string, 0, len(v))
-				for _, item := range v {
-					if item != nil {
-						parts = append(parts, fmt.Sprint(item))
-					}
-				}
-				values.Set(key, strings.Join(parts, ","))
-			default:
-				values.Set(key, fmt.Sprint(v))
+			value, ok := raw.(string)
+			if !ok {
+				abortWithStatusMessage(c, http.StatusBadRequest, "invalid parameter type: "+key)
+				return
 			}
+			values.Set(key, value)
 		}
 		query := &translateQuery{
 			Q:      values.Get("q"),

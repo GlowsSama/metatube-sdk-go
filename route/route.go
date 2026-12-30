@@ -33,7 +33,7 @@ func New(app *engine.Engine, v auth.Validator) *gin.Engine {
 	r.Use(redirect(app))
 
 	// index page
-	r.GET("/", getIndex(app))
+	r.GET("/", cacheNoStore(), getIndex(app))
 
 	// genre overview page
 	r.GET("/genres", getGenrePage())
@@ -68,7 +68,7 @@ func New(app *engine.Engine, v auth.Validator) *gin.Engine {
 			config.PUT("/domains", setDomains(app))
 		}
 
-		db := private.Group("/db")
+		db := private.Group("/db", cacheNoStore())
 		{
 			db.GET("/version", getDBVersion(app))
 		}

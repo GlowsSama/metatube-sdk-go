@@ -73,6 +73,15 @@ func TestTranslatePostAndGet(t *testing.T) {
 	r.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "missing required parameters")
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/translate",
+		bytes.NewReader([]byte(`{"q":123,"to":"zh-CN","engine":"fakeTranslate"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "invalid parameter type: q")
+	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 }
 
 func TestSanitizeErrorMessageNetwork(t *testing.T) {
